@@ -9,8 +9,24 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # The F# half of the platform (AIGuiders.Platform.Modeling.*) is referenced by
+      # ProjectReference through $(GuidersFSharpRoot) — there is no package fallback, so the
+      # sibling repository must be present. MSBuild reads environment variables as properties,
+      # so this overrides the default path in eng/Guiders.Modeling.props without touching any
+      # command line.
+      GuidersFSharpRoot: ${{ github.workspace }}/guiders-fsharp
     steps:
       - uses: actions/checkout@v4
+
+      # The F# half of the platform lives in the sibling guiders-fsharp repository. Without this
+      # checkout the F# references silently drop out of the build graph and the C# projects fail
+      # with CS0234 on AIGuiders.Platform.Modeling.
+      - uses: actions/checkout@v4
+        with:
+          repository: AI-Guiders/guiders-fsharp
+          ref: develop
+          path: guiders-fsharp
       - uses: actions/setup-dotnet@v4
         with:
           # SDK comes from the tree's own global.json (net10 line pins 10.0.100, net11 line pins
