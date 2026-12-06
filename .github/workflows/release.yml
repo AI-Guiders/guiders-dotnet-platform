@@ -20,7 +20,13 @@ jobs:
 
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '10.0.x'
+          # SDK comes from the tree's own global.json: the net10 line (0.31.x) pins 10.0.100,
+          # the net11 line (0.32.x) pins 11.0.100. One workflow, both lines — a hardcoded
+          # dotnet-version silently built the net11 tree with the net10 SDK.
+          global-json-path: global.json
+
+      - name: Verify every packable project is in the solution
+        run: bash scripts/nuget/verify-packable-projects.sh
 
       - run: dotnet test AIGuiders.Platform.slnx -c Release
 

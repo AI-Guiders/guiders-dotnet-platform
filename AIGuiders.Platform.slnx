@@ -87,6 +87,10 @@
     <Project Path="src/AIGuiders.Platform.Execution.Language.CSharp.Symbols/AIGuiders.Platform.Execution.Language.CSharp.Symbols.csproj" />
     <Project Path="src/AIGuiders.Platform.Execution.LanguageIntelligence.Relations/AIGuiders.Platform.Execution.LanguageIntelligence.Relations.csproj" />
     <Project Path="src/AIGuiders.Platform.Execution.LanguageIntelligence/AIGuiders.Platform.Execution.LanguageIntelligence.csproj" />
+    <Project Path="src/AIGuiders.Platform.Execution.LanguageIntelligence.Bundled/AIGuiders.Platform.Execution.LanguageIntelligence.Bundled.csproj" />
+    <Project Path="src/AIGuiders.Platform.Execution.LanguageIntelligence.Edit/AIGuiders.Platform.Execution.LanguageIntelligence.Edit.csproj" />
+    <Project Path="src/AIGuiders.Platform.Execution.LanguageIntelligence.Line/AIGuiders.Platform.Execution.LanguageIntelligence.Line.csproj" />
+    <Project Path="src/AIGuiders.Platform.Execution.LanguageIntelligence.Markup/AIGuiders.Platform.Execution.LanguageIntelligence.Markup.csproj" />
     <Project Path="src/AIGuiders.Platform.Execution.MCPlane/AIGuiders.Platform.Execution.MCPlane.csproj" />
     <Project Path="src/AIGuiders.Platform.Notations.Argument.All/AIGuiders.Platform.Notations.Argument.All.csproj" />
     <Project Path="src/AIGuiders.Platform.Notations.Argument.Cli/AIGuiders.Platform.Notations.Argument.Cli.csproj" />
