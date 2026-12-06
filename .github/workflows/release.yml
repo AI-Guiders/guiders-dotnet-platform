@@ -24,6 +24,9 @@ jobs:
 
       - run: dotnet test AIGuiders.Platform.slnx -c Release
 
+      - name: Verify every packable project is in the solution
+        run: bash scripts/nuget/verify-packable-projects.sh
+
       - run: dotnet pack AIGuiders.Platform.slnx -c Release --output ./artifacts
 
       - name: NuGet login (OIDC → временный API key)

@@ -80,6 +80,10 @@
     <Project Path="src/AIGuiders.Platform.Language.CSharp.Symbols/AIGuiders.Platform.Language.CSharp.Symbols.csproj" />
     <Project Path="src/AIGuiders.Platform.LanguageIntelligence.Anchors/AIGuiders.Platform.LanguageIntelligence.Anchors.csproj" />
     <Project Path="src/AIGuiders.Platform.LanguageIntelligence/AIGuiders.Platform.LanguageIntelligence.csproj" />
+    <Project Path="src/AIGuiders.Platform.LanguageIntelligence.Bundled/AIGuiders.Platform.LanguageIntelligence.Bundled.csproj" />
+    <Project Path="src/AIGuiders.Platform.LanguageIntelligence.Edit/AIGuiders.Platform.LanguageIntelligence.Edit.csproj" />
+    <Project Path="src/AIGuiders.Platform.LanguageIntelligence.Line/AIGuiders.Platform.LanguageIntelligence.Line.csproj" />
+    <Project Path="src/AIGuiders.Platform.LanguageIntelligence.Markup/AIGuiders.Platform.LanguageIntelligence.Markup.csproj" />
     <Project Path="src/AIGuiders.Platform.MCPlane/AIGuiders.Platform.MCPlane.csproj" />
     <Project Path="src/AIGuiders.Platform.Notations.Argument.All/AIGuiders.Platform.Notations.Argument.All.csproj" />
     <Project Path="src/AIGuiders.Platform.Notations.Argument.Cli/AIGuiders.Platform.Notations.Argument.Cli.csproj" />
