@@ -114,9 +114,12 @@ public class LanguageResolverCenterTests
     [InlineData("planet.gdlproj", LanguageIds.Gdl)]
     [InlineData("App.csproj", LanguageIds.Csharp)]
     [InlineData("001_init.sql", LanguageIds.Sql)]
-    [InlineData("dashboard.dash", LanguageIds.Dashspec)]
-    [InlineData("report.dashspec", LanguageIds.Dashspec)]
-    public void LanguagePathRules_resolve_expected_ids(string path, string expected)
+    // The living DashSpec spec language is `.ds`; the `.dash*` family is retired
+    // (ADR-0101, DashSpecPathRules in guiders-fsharp).
+    [InlineData("report.ds", LanguageIds.Dashspec)]
+    [InlineData("legacy.dashspec", null)]
+    [InlineData("legacy.dash", null)]
+    public void LanguagePathRules_resolve_expected_ids(string path, string? expected)
     {
         Assert.Equal(expected, LanguagePathRules.ResolveLanguageId(path));
     }
