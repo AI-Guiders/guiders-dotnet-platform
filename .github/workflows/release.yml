@@ -23,30 +23,39 @@ jobs:
       # command line.
       GuidersFSharpRoot: ${{ github.workspace }}/guiders-fsharp
     steps:
+      # The platform is a federation of three repositories that reference each other by a
+      # relative sibling path (..\..\..\guiders-fsharp, ..\..\..\guiders-core). They are
+      # checked out at the same depth so those paths resolve: <workspace>/guiders-platform,
+      # <workspace>/guiders-fsharp, <workspace>/guiders-core.
       - uses: actions/checkout@v4
+        with:
+          path: guiders-platform
 
-      # The F# half of the platform lives in the sibling guiders-fsharp repository. Without this
-      # checkout the F# references silently drop out of the build graph and the C# projects fail
-      # with CS0234 on AIGuiders.Platform.Modeling.
       - uses: actions/checkout@v4
         with:
           repository: AI-Guiders/guiders-fsharp
           ref: develop
           path: guiders-fsharp
 
+      - uses: actions/checkout@v4
+        with:
+          repository: AI-Guiders/guiders-core
+          ref: develop
+          path: guiders-core
+
       - uses: actions/setup-dotnet@v4
         with:
-          # SDK comes from the tree's own global.json: the net10 line (0.31.x) pins 10.0.100,
-          # the net11 line (0.32.x) pins 11.0.100. One workflow, both lines — a hardcoded
-          # dotnet-version silently built the net11 tree with the net10 SDK.
-          global-json-path: global.json
+          # SDK comes from the tree's own global.json: the net10 line pins 10.0.100, the net11 line
+          # pins 11.0.100. One workflow, both lines — a hardcoded dotnet-version silently built
+          # the net11 tree with the net10 SDK.
+          global-json-path: guiders-platform/global.json
 
       - name: Verify every packable project is in the solution
-        run: bash scripts/nuget/verify-packable-projects.sh
+        run: bash guiders-platform/scripts/nuget/verify-packable-projects.sh
 
-      - run: dotnet test AIGuiders.Platform.slnx -c Release
+      - run: dotnet test guiders-platform/AIGuiders.Platform.slnx -c Release
 
-      - run: dotnet pack AIGuiders.Platform.slnx -c Release --output ./artifacts
+      - run: dotnet pack guiders-platform/AIGuiders.Platform.slnx -c Release --output ./artifacts
 
       - name: NuGet login (OIDC → временный API key)
         uses: NuGet/login@v1
@@ -57,4 +66,4 @@ jobs:
       - name: Push nupkg / snupkg
         env:
           NUGET_API_KEY: ${{ steps.nuget_login.outputs.NUGET_API_KEY }}
-        run: bash scripts/nuget/push-artifacts.sh 'artifacts/AIGuiders.Platform.*.nupkg'
+        run: bash guiders-platform/scripts/nuget/push-artifacts.sh 'artifacts/AIGuiders.Platform.*.nupkg'
