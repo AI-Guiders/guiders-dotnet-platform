@@ -1,8 +1,19 @@
 using System.Collections.Concurrent;
 using System.Xml.Linq;
+using AIGuiders.Platform.Execution.Ide.Session;
+using AIGuiders.Platform.Execution.LanguageIntelligence.Relations;
+using AIGuiders.Platform.Modeling.Core.Identity;
+using AIGuiders.Platform.Modeling.Ide.Session;
+using AIGuiders.Platform.Modeling.LanguageIntelligence.Relations;
+using AIGuiders.Platform.Modeling.Notations.Bracket;
+using AIGuiders.Platform.Modeling.Paths;
+using DotNetWorkspace.Core;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.FSharp.Collections;
+using Microsoft.FSharp.Core;
+using GdlDotNet = AIGuiders.Platform.Modeling.Ide.Session.DotNetLanguage;
 
 namespace AIGuiders.Platform.Tools.ArchitectureOracle;
 
@@ -18,9 +29,15 @@ public sealed record RoslynSourceProject(
     IReadOnlyList<string> ProjectReferences,
     IReadOnlyList<string> PackageReferences,
     IReadOnlyList<RoslynSourceFile> Sources,
-    IReadOnlyList<string> MetadataReferencePaths);
+    IReadOnlyList<string> MetadataReferencePaths,
+    ProjectId? Id = null,
+    IReadOnlyList<ProjectId>? ProjectReferenceIds = null)
+{
+    public ProjectId EffectiveId =>
+        Id ?? AIGuiders.Platform.Modeling.Core.Identity.ProjectIdModule.create(LogicalPath.Create(AssemblyName));
+}
 
-public static class RoslynProjectDiscovery
+public static class RoslynSessionLoader
 {
     private const string DefaultImplicitUsingsText = """
         global using System;
@@ -32,52 +49,258 @@ public static class RoslynProjectDiscovery
         global using System.Threading.Tasks;
         """;
 
-    public static IReadOnlyList<RoslynSourceProject> DiscoverFromRepoRoot(string repoRoot, string? preferredConfig = null)
+    public static string? ResolveSolutionAnchor(string repoRoot)
     {
         if (!Directory.Exists(repoRoot))
-            throw new DirectoryNotFoundException($"Repository root not found: '{repoRoot}'.");
+            return null;
 
-        var srcRoot = Path.Combine(repoRoot, "src");
-        var searchRoot = Directory.Exists(srcRoot) ? srcRoot : repoRoot;
+        var slnx = Directory.EnumerateFiles(repoRoot, "*.slnx", SearchOption.TopDirectoryOnly)
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault();
+        if (slnx is not null)
+            return slnx;
 
-        var projectPaths = Directory.EnumerateDirectories(searchRoot)
-            .OrderBy(d => d, StringComparer.OrdinalIgnoreCase)
-            .Select(dir =>
-            {
-                var name = Path.GetFileName(dir);
-                return Path.Combine(dir, name + ".csproj");
-            })
-            .Where(File.Exists)
-            .ToArray();
+        return Directory.EnumerateFiles(repoRoot, "*.sln", SearchOption.TopDirectoryOnly)
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault();
+    }
 
-        return LoadProjects(projectPaths, preferredConfig);
+    public static IReadOnlyList<RoslynSourceProject> LoadFromSolutionOrRoot(
+        string? solutionPath,
+        string? repoRoot,
+        string? preferredConfig = null)
+    {
+        var anchor = !string.IsNullOrWhiteSpace(solutionPath)
+            ? Path.GetFullPath(solutionPath)
+            : !string.IsNullOrWhiteSpace(repoRoot)
+                ? ResolveSolutionAnchor(Path.GetFullPath(repoRoot))
+                : null;
+
+        if (anchor is null || !File.Exists(anchor))
+            return [];
+
+        var filterToSrc = string.IsNullOrWhiteSpace(solutionPath)
+            && !string.IsNullOrWhiteSpace(repoRoot)
+            && Directory.Exists(Path.Combine(repoRoot, "src"));
+        var srcPrefix = filterToSrc
+            ? Path.GetFullPath(Path.Combine(repoRoot!, "src")) + Path.DirectorySeparatorChar
+            : null;
+
+        var runtime = DotNetSlnxGraphSources.LoadRuntime(anchor, MapModule.Empty<string, string>());
+        return FromSessionRuntime(runtime, srcPrefix, preferredConfig);
     }
 
     public static IReadOnlyList<RoslynSourceProject> LoadProjects(
         IReadOnlyList<string> projectPaths,
         string? preferredConfig = null)
     {
+        var projects = new List<RoslynSourceProject>(projectPaths.Count);
+        foreach (var path in projectPaths)
+        {
+            if (!File.Exists(path))
+                continue;
+            var runtime = DotNetSlnxGraphSources.LoadRuntime(Path.GetFullPath(path), MapModule.Empty<string, string>());
+            projects.AddRange(FromSessionRuntime(runtime, srcPrefix: null, preferredConfig));
+        }
+
+        return projects
+            .GroupBy(p => p.EffectiveId)
+            .Select(g => g.First())
+            .ToArray();
+    }
+
+    public static IReadOnlyList<RoslynSourceProject> FromSessionRuntime(
+        SessionRuntime runtime,
+        string? srcPrefix = null,
+        string? preferredConfig = null)
+    {
         var configOrder = string.IsNullOrWhiteSpace(preferredConfig)
             ? new[] { "Debug", "Release" }
             : [preferredConfig, string.Equals(preferredConfig, "Release", StringComparison.OrdinalIgnoreCase) ? "Debug" : "Release"];
 
-        var result = new List<RoslynSourceProject>(projectPaths.Count);
-        foreach (var csprojPath in projectPaths)
+        var csharpNodes = runtime.Session.Graph.Projects
+            .Where(p => p.Kind is ProjectKind.DotNet dn && dn.Item.Language.Equals(GdlDotNet.CSharp))
+            .Where(p => srcPrefix is null || Path.GetFullPath(p.AbsolutePath).StartsWith(srcPrefix, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+
+        var metaByProjectId = new Dictionary<ProjectId, (string AssemblyName, string RootNamespace, bool ImplicitUsings, IReadOnlyList<string> Packages)>();
+        foreach (var p in runtime.Session.Graph.Projects)
+            metaByProjectId[p.Id] = ReadProjectMetadata(p.AbsolutePath);
+
+        var projectRefIdsByProjectId = new Dictionary<ProjectId, List<ProjectId>>();
+        var projectRefNamesByProjectId = new Dictionary<ProjectId, List<string>>();
+        foreach (var rel in SolutionGraphModule.projectRefEdges(runtime.Session.Graph))
         {
-            if (File.Exists(csprojPath))
-                result.Add(LoadSingleProject(csprojPath, configOrder));
+            if (rel.From is not GraphNodeRef.SessionProject fromNode || rel.To is not GraphNodeRef.SessionProject toNode)
+                continue;
+            if (!metaByProjectId.TryGetValue(toNode.Item, out var targetMeta))
+                continue;
+
+            if (!projectRefIdsByProjectId.TryGetValue(fromNode.Item, out var idList))
+            {
+                idList = [];
+                projectRefIdsByProjectId[fromNode.Item] = idList;
+            }
+            if (!idList.Contains(toNode.Item))
+                idList.Add(toNode.Item);
+
+            if (!projectRefNamesByProjectId.TryGetValue(fromNode.Item, out var nameList))
+            {
+                nameList = [];
+                projectRefNamesByProjectId[fromNode.Item] = nameList;
+            }
+            if (!nameList.Contains(targetMeta.AssemblyName, StringComparer.OrdinalIgnoreCase))
+                nameList.Add(targetMeta.AssemblyName);
+        }
+
+        var sourcesByOwner = new Dictionary<ProjectId, List<(string Path, string Text)>>();
+        foreach (var kv in runtime.Registry)
+        {
+            if (!runtime.Contents.TryGetValue(kv.Key, out var content))
+                continue;
+
+            if (!sourcesByOwner.TryGetValue(kv.Value.Owner, out var list))
+            {
+                list = [];
+                sourcesByOwner[kv.Value.Owner] = list;
+            }
+            list.Add((kv.Value.Path.Value, content.text));
+        }
+
+        var binSegment = Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar;
+        var objSegment = Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar;
+        var result = new List<RoslynSourceProject>(csharpNodes.Length);
+
+        foreach (var node in csharpNodes)
+        {
+            var fullProjPath = Path.GetFullPath(node.AbsolutePath);
+            var projectDir = Path.GetDirectoryName(fullProjPath)!;
+            var meta = metaByProjectId[node.Id];
+
+            var refIds = projectRefIdsByProjectId.TryGetValue(node.Id, out var idList)
+                ? (IReadOnlyList<ProjectId>)idList
+                : [];
+            var refNames = projectRefNamesByProjectId.TryGetValue(node.Id, out var nameList)
+                ? (IReadOnlyList<string>)nameList
+                : [];
+
+            var rawDocs = sourcesByOwner.TryGetValue(node.Id, out var docList)
+                ? docList
+                : [];
+
+            var sources = new List<RoslynSourceFile>();
+            foreach (var (docPath, text) in rawDocs.OrderBy(d => d.Path, StringComparer.OrdinalIgnoreCase))
+            {
+                if (!docPath.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var rel = docPath.AsSpan(Math.Min(projectDir.Length, docPath.Length));
+                if (rel.Contains(binSegment, StringComparison.OrdinalIgnoreCase)
+                    || rel.Contains(objSegment, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                sources.Add(new RoslynSourceFile(docPath, text, IsGenerated: false));
+            }
+
+            var metadataRefs = CollectMetadataReferences(fullProjPath, projectDir, meta.AssemblyName, configOrder, out var matchedConfig);
+
+            var globalUsingsAdded = false;
+            if (matchedConfig is not null)
+            {
+                var objDir = Path.Combine(projectDir, "obj", matchedConfig, "net11.0");
+                if (Directory.Exists(objDir))
+                {
+                    foreach (var gFile in Directory.EnumerateFiles(objDir, "*.GlobalUsings.g.cs", SearchOption.TopDirectoryOnly))
+                    {
+                        sources.Add(new RoslynSourceFile(gFile, File.ReadAllText(gFile), IsGenerated: true));
+                        globalUsingsAdded = true;
+                    }
+                }
+            }
+
+            if (!globalUsingsAdded && meta.ImplicitUsings)
+            {
+                sources.Add(new RoslynSourceFile(
+                    Path.Combine(projectDir, "obj", "__ImplicitUsings.g.cs"),
+                    DefaultImplicitUsingsText,
+                    IsGenerated: true));
+            }
+
+            result.Add(new RoslynSourceProject(
+                meta.AssemblyName,
+                meta.RootNamespace,
+                fullProjPath,
+                refNames,
+                meta.Packages,
+                sources,
+                metadataRefs,
+                Id: node.Id,
+                ProjectReferenceIds: refIds));
         }
 
         return result;
     }
 
-    private static RoslynSourceProject LoadSingleProject(string csprojPath, string[] configOrder)
+    private static IReadOnlyList<string> CollectMetadataReferences(
+        string fullProjPath,
+        string projectDir,
+        string assemblyName,
+        string[] configOrder,
+        out string? matchedConfig)
     {
-        var fullCsprojPath = Path.GetFullPath(csprojPath);
-        var projectDir = Path.GetDirectoryName(fullCsprojPath)!;
-        var defaultName = Path.GetFileNameWithoutExtension(fullCsprojPath);
+        var bySimpleName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        var doc = XDocument.Load(fullCsprojPath);
+        try
+        {
+            var ctx = global::DotNetWorkspace.Core.DotNetWorkspace.ProjectContext.Load(
+                fullProjPath,
+                new ProjectContextLoadOptions(
+                    EnsureRestore: false,
+                    EnsureBuild: false,
+                    MinimumPhase: ProjectContextPhase.ProjectFile));
+
+            foreach (var refDll in ctx.ReferenceAssemblies)
+            {
+                if (!File.Exists(refDll))
+                    continue;
+                var simple = Path.GetFileNameWithoutExtension(refDll);
+                if (!string.Equals(simple, assemblyName, StringComparison.OrdinalIgnoreCase))
+                    bySimpleName.TryAdd(simple, refDll);
+            }
+        }
+        catch
+        {
+            // Fallback below handles unrestored/synthetic trees.
+        }
+
+        matchedConfig = null;
+        foreach (var cfg in configOrder)
+        {
+            var binDir = Path.Combine(projectDir, "bin", cfg, "net11.0");
+            if (!Directory.Exists(binDir))
+                continue;
+
+            matchedConfig = cfg;
+            foreach (var dll in Directory.EnumerateFiles(binDir, "*.dll", SearchOption.TopDirectoryOnly))
+            {
+                var simple = Path.GetFileNameWithoutExtension(dll);
+                if (!string.Equals(simple, assemblyName, StringComparison.OrdinalIgnoreCase))
+                    bySimpleName.TryAdd(simple, dll);
+            }
+            break;
+        }
+
+        return bySimpleName.Values.ToArray();
+    }
+
+    private static (string AssemblyName, string RootNamespace, bool ImplicitUsings, IReadOnlyList<string> Packages) ReadProjectMetadata(string projPath)
+    {
+        var defaultName = Path.GetFileNameWithoutExtension(projPath);
+        if (!File.Exists(projPath))
+            return (defaultName, defaultName, true, []);
+
+        var doc = XDocument.Load(projPath);
         var assemblyName = doc.Descendants().FirstOrDefault(e => e.Name.LocalName == "AssemblyName")?.Value.Trim();
         if (string.IsNullOrWhiteSpace(assemblyName))
             assemblyName = defaultName;
@@ -87,99 +310,18 @@ public static class RoslynProjectDiscovery
             rootNamespace = assemblyName;
 
         var implicitUsingsRaw = doc.Descendants().FirstOrDefault(e => e.Name.LocalName == "ImplicitUsings")?.Value.Trim();
-        var implicitUsingsEnabled = !string.Equals(implicitUsingsRaw, "disable", StringComparison.OrdinalIgnoreCase)
+        var implicitUsings = !string.Equals(implicitUsingsRaw, "disable", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(implicitUsingsRaw, "false", StringComparison.OrdinalIgnoreCase);
 
-        var projectRefs = new List<string>();
-        foreach (var pr in doc.Descendants().Where(e => e.Name.LocalName == "ProjectReference"))
-        {
-            var inc = pr.Attribute("Include")?.Value;
-            if (string.IsNullOrWhiteSpace(inc))
-                continue;
+        var packages = doc.Descendants()
+            .Where(e => e.Name.LocalName == "PackageReference")
+            .Select(e => e.Attribute("Include")?.Value?.Trim())
+            .Where(v => !string.IsNullOrWhiteSpace(v))
+            .Cast<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
 
-            var normalized = inc.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
-            var refName = Path.GetFileNameWithoutExtension(normalized);
-            if (!string.IsNullOrWhiteSpace(refName))
-                projectRefs.Add(refName);
-        }
-
-        var packageRefs = new List<string>();
-        foreach (var pkg in doc.Descendants().Where(e => e.Name.LocalName == "PackageReference"))
-        {
-            var inc = pkg.Attribute("Include")?.Value;
-            if (!string.IsNullOrWhiteSpace(inc))
-                packageRefs.Add(inc.Trim());
-        }
-
-        var csFiles = Directory.EnumerateFiles(projectDir, "*.cs", SearchOption.AllDirectories)
-            .Where(p => !IsInBuildArtifactDirectory(projectDir, p))
-            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
-            .Select(p => new RoslynSourceFile(p, File.ReadAllText(p), IsGenerated: false))
-            .ToList();
-
-        string? matchedConfig = null;
-        var metadataRefs = new List<string>();
-
-        foreach (var cfg in configOrder)
-        {
-            var binDir = Path.Combine(projectDir, "bin", cfg, "net11.0");
-            if (Directory.Exists(binDir))
-            {
-                matchedConfig = cfg;
-                foreach (var dll in Directory.EnumerateFiles(binDir, "*.dll", SearchOption.TopDirectoryOnly))
-                {
-                    if (!string.Equals(Path.GetFileNameWithoutExtension(dll), assemblyName, StringComparison.OrdinalIgnoreCase))
-                        metadataRefs.Add(dll);
-                }
-                break;
-            }
-        }
-
-        var globalUsingsAdded = false;
-        if (matchedConfig is not null)
-        {
-            var objDir = Path.Combine(projectDir, "obj", matchedConfig, "net11.0");
-            if (Directory.Exists(objDir))
-            {
-                foreach (var gFile in Directory.EnumerateFiles(objDir, "*.GlobalUsings.g.cs", SearchOption.TopDirectoryOnly))
-                {
-                    csFiles.Add(new RoslynSourceFile(gFile, File.ReadAllText(gFile), IsGenerated: true));
-                    globalUsingsAdded = true;
-                }
-            }
-        }
-
-        if (!globalUsingsAdded && implicitUsingsEnabled)
-        {
-            csFiles.Add(new RoslynSourceFile(
-                Path.Combine(projectDir, "obj", "__ImplicitUsings.g.cs"),
-                DefaultImplicitUsingsText,
-                IsGenerated: true));
-        }
-
-        return new RoslynSourceProject(
-            assemblyName,
-            rootNamespace,
-            fullCsprojPath,
-            projectRefs.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
-            packageRefs.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
-            csFiles,
-            metadataRefs);
-    }
-
-    private static bool IsInBuildArtifactDirectory(string projectRoot, string filePath)
-    {
-        var rel = Path.GetRelativePath(projectRoot, filePath);
-        var parts = rel.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
-        foreach (var part in parts)
-        {
-            if (string.Equals(part, "bin", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(part, "obj", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-        return false;
+        return (assemblyName, rootNamespace, implicitUsings, packages);
     }
 }
 
@@ -193,36 +335,65 @@ public sealed class RoslynEngine : IArchitectureEngine
 
     public string Name => "roslyn";
 
+    public IReadOnlyList<ActualLayerEdge> DiscoverActualEdges(ArchitectureSpec spec, ArchitectureEngineOptions options)
+    {
+        var projects = ResolveProjects(options);
+        if (projects.Count == 0)
+            return [];
+
+        var matrix = new LayerBitMatrix(spec);
+        var compiled = CompileProjects(projects, options.RepoRoot, shouldWalk: _ => true);
+        var index = BuildLayerInteractionIndex(matrix, compiled, options.RepoRoot, collectSamples: false, options);
+
+        return index.BuildActualEdges(matrix);
+    }
+
     public EngineReport Verify(ArchitectureSpec spec, ArchitectureEngineOptions options)
     {
-        IReadOnlyList<RoslynSourceProject> projects =
-            options.InlineProjects is { Count: > 0 }
-                ? options.InlineProjects
-                : options.ProjectPaths is { Count: > 0 }
-                    ? RoslynProjectDiscovery.LoadProjects(options.ProjectPaths, options.Configuration)
-                    : !string.IsNullOrWhiteSpace(options.RepoRoot)
-                        ? RoslynProjectDiscovery.DiscoverFromRepoRoot(options.RepoRoot, options.Configuration)
-                        : [];
-
+        var projects = ResolveProjects(options);
         if (projects.Count == 0)
         {
             return new EngineReport(
                 Name,
                 0,
                 0,
-                [new ArchCheckResult("discover", null, null, false, false, "No C# projects found for Roslyn analysis (pass --root or project paths).", null, [])]);
+                [new ArchCheckResult("discover", null, null, false, false, "No C# projects found for Roslyn analysis (pass --root or --solution).", null, [])]);
         }
 
-        var compiled = CompileProjects(projects);
-        var totalTypes = compiled.Sum(c => c.DeclaredTypes.Count);
+        var matrix = new LayerBitMatrix(spec);
+        var activeLayersMask = ComputeActiveFromMask(matrix, spec, options);
+        var hasNamespaceActiveLayer = LayerBitMatrix.EnumerateBits(activeLayersMask)
+            .Any(i => matrix.Layers[i].Kind == LayerKind.Namespace);
 
-        var layersById = spec.Layers.ToDictionary(l => l.Id, StringComparer.OrdinalIgnoreCase);
+        var compiled = CompileProjects(
+            projects,
+            options.RepoRoot,
+            shouldWalk: proj =>
+            {
+                if (hasNamespaceActiveLayer)
+                    return true;
+                foreach (var idx in LayerBitMatrix.EnumerateBits(activeLayersMask))
+                {
+                    if (MatchesAssemblyPatterns(proj.AssemblyName, matrix.Layers[idx]))
+                        return true;
+                }
+                return false;
+            });
+
+        var totalTypes = compiled.Sum(c => c.DeclaredTypes.Count);
+        var index = BuildLayerInteractionIndex(matrix, compiled, options.RepoRoot, collectSamples: true, options);
         var results = new List<ArchCheckResult>();
 
         foreach (var forbid in spec.ForbidRules)
         {
-            if (!layersById.TryGetValue(forbid.From, out var fromLayer) ||
-                !layersById.TryGetValue(forbid.To, out var toLayer))
+            if (options.FocusEdge is { } focus
+                && (!forbid.From.Equals(focus.From) || !forbid.To.Equals(focus.To)))
+            {
+                continue;
+            }
+
+            if (!matrix.IndexById.TryGetValue(forbid.From, out var fromIdx)
+                || !matrix.IndexById.TryGetValue(forbid.To, out var toIdx))
             {
                 results.Add(new ArchCheckResult(
                     $"forbid {forbid.From} -> {forbid.To}",
@@ -236,44 +407,373 @@ public sealed class RoslynEngine : IArchitectureEngine
                 continue;
             }
 
-            results.Add(EvaluateNotDependOn(compiled, fromLayer, toLayer, forbid.DocComment, "forbid"));
+            results.Add(EvaluateFromIndex(matrix, index, fromIdx, toIdx, forbid.DocComment, "forbid"));
         }
 
         if (spec.StrictAllow)
         {
-            var allowSet = spec.AllowRules
-                .Select(a => (a.From.ToLowerInvariant(), a.To.ToLowerInvariant()))
-                .ToHashSet();
-            var internalLayers = spec.Layers
-                .Where(l => l.Kind is LayerKind.Assembly or LayerKind.Namespace)
-                .ToArray();
-
-            foreach (var fromLayer in internalLayers)
+            foreach (var fromIdx in LayerBitMatrix.EnumerateBits(matrix.InternalMask))
             {
-                foreach (var toLayer in internalLayers)
+                foreach (var toIdx in LayerBitMatrix.EnumerateBits(matrix.StrictAllowedMask[fromIdx]))
                 {
-                    if (string.Equals(fromLayer.Id, toLayer.Id, StringComparison.OrdinalIgnoreCase))
+                    var fromLayer = matrix.Layers[fromIdx];
+                    var toLayer = matrix.Layers[toIdx];
+                    if (options.FocusEdge is { } focus
+                        && (!fromLayer.Id.Equals(focus.From) || !toLayer.Id.Equals(focus.To)))
+                    {
                         continue;
-                    if (allowSet.Contains((fromLayer.Id.ToLowerInvariant(), toLayer.Id.ToLowerInvariant())))
-                        continue;
+                    }
 
-                    results.Add(EvaluateNotDependOn(compiled, fromLayer, toLayer, null, "strict_allow"));
+                    results.Add(EvaluateFromIndex(matrix, index, fromIdx, toIdx, null, "strict_allow"));
                 }
             }
         }
 
-        if (spec.NoCycles.Count > 0)
+        if (spec.NoCycles.Count > 0 && options.FocusEdge is null)
         {
-            results.AddRange(EvaluateProjectCycles(compiled, layersById, spec.NoCycles));
+            results.AddRange(EvaluateProjectCycles(matrix, compiled, index.ProjectLayerMasks, spec.NoCycles));
         }
 
         return new EngineReport(Name, compiled.Count, totalTypes, results);
     }
 
+    private static ulong ComputeActiveFromMask(LayerBitMatrix matrix, ArchitectureSpec spec, ArchitectureEngineOptions options)
+    {
+        if (options.FocusEdge is { } focus)
+            return matrix.IndexById.TryGetValue(focus.From, out var fIdx) ? (1UL << fIdx) : 0UL;
+
+        ulong active = 0;
+        for (var i = 0; i < matrix.Layers.Count; i++)
+        {
+            if ((matrix.ForbiddenMask[i] | matrix.StrictAllowedMask[i]) != 0)
+                active |= 1UL << i;
+        }
+
+        foreach (var id in spec.NoCycles)
+        {
+            if (matrix.IndexById.TryGetValue(id, out var idx))
+                active |= 1UL << idx;
+        }
+
+        return active;
+    }
+
+    private static bool MatchesAssemblyPatterns(string asmName, LayerDef layer)
+    {
+        if (layer.Kind != LayerKind.Assembly)
+            return false;
+        foreach (var pat in layer.Patterns)
+        {
+            if (ArchUnitNetEngine.MatchesGlob(pat, asmName))
+                return true;
+        }
+        return false;
+    }
+
+    private static ArchCheckResult EvaluateFromIndex(
+        LayerBitMatrix matrix,
+        LayerInteractionIndex index,
+        int fromIdx,
+        int toIdx,
+        string? docComment,
+        string kindLabel)
+    {
+        var fromId = matrix.Layers[fromIdx].Id;
+        var toId = matrix.Layers[toIdx].Id;
+        var ruleId = $"{kindLabel} {fromId} -> {toId}";
+        var projCount = index.LayerProjectCounts[fromIdx];
+        var typeCount = index.LayerTypeCounts[fromIdx];
+
+        if (projCount == 0)
+        {
+            return new ArchCheckResult(
+                ruleId,
+                fromId,
+                toId,
+                true,
+                true,
+                $"Skipped '{ruleId}': layer '{fromId}' matched 0 C# projects.",
+                docComment,
+                []);
+        }
+
+        var samples = index.EdgeSamples[fromIdx, toIdx];
+        if (samples is { Count: > 0 })
+        {
+            var guiltyCount = index.EdgeProjects[fromIdx, toIdx].Count;
+            return new ArchCheckResult(
+                ruleId,
+                fromId,
+                toId,
+                false,
+                false,
+                $"FAIL {ruleId} ({guiltyCount} project(s), {samples.Count} anchor(s))",
+                docComment,
+                samples);
+        }
+
+        return new ArchCheckResult(
+            ruleId,
+            fromId,
+            toId,
+            true,
+            false,
+            $"PASS {ruleId} ({projCount} projects, {typeCount} types checked)",
+            docComment,
+            []);
+    }
+
+    private sealed class LayerInteractionIndex(int layerCount)
+    {
+        public int[] LayerProjectCounts { get; } = new int[layerCount];
+        public int[] LayerTypeCounts { get; } = new int[layerCount];
+        public Dictionary<ProjectId, ulong> ProjectLayerMasks { get; } = [];
+        public HashSet<string>[,] EdgeProjects { get; } = CreateMatrix(layerCount);
+        public List<ViolationWitness>?[,] EdgeSamples { get; } = new List<ViolationWitness>?[layerCount, layerCount];
+        public HashSet<(string Project, string Anchor, string Target)>?[,] EdgeSampleSeen { get; } =
+            new HashSet<(string, string, string)>?[layerCount, layerCount];
+
+        private static HashSet<string>[,] CreateMatrix(int n)
+        {
+            var m = new HashSet<string>[n, n];
+            for (var i = 0; i < n; i++)
+                for (var j = 0; j < n; j++)
+                    m[i, j] = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            return m;
+        }
+
+        public IReadOnlyList<ActualLayerEdge> BuildActualEdges(LayerBitMatrix matrix)
+        {
+            var list = new List<ActualLayerEdge>();
+            var n = matrix.Layers.Count;
+
+            for (var i = 0; i < n; i++)
+            {
+                for (var j = 0; j < n; j++)
+                {
+                    if (i == j)
+                        continue;
+
+                    var projs = EdgeProjects[i, j];
+                    if (projs.Count == 0)
+                        continue;
+
+                    var bit = 1UL << j;
+                    var status = (matrix.ForbiddenMask[i] & bit) != 0
+                        ? ActualEdgeStatus.Forbidden
+                        : (matrix.AllowedMask[i] & bit) != 0
+                            ? ActualEdgeStatus.Allowed
+                            : ActualEdgeStatus.Undeclared;
+
+                    var projectNames = projs.OrderBy(a => a, StringComparer.OrdinalIgnoreCase).ToArray();
+                    list.Add(new ActualLayerEdge(
+                        matrix.Layers[i].Id,
+                        matrix.Layers[j].Id,
+                        status,
+                        projectNames));
+                }
+            }
+
+            return list;
+        }
+    }
+
+    private static LayerInteractionIndex BuildLayerInteractionIndex(
+        LayerBitMatrix matrix,
+        IReadOnlyList<CompiledProject> compiled,
+        string? repoRoot,
+        bool collectSamples,
+        ArchitectureEngineOptions options)
+    {
+        var n = matrix.Layers.Count;
+        var index = new LayerInteractionIndex(n);
+        var targetLayerCache = new Dictionary<(string? Asm, string? Ns, string? Full, bool IsUsing), ulong>(TargetKeyComparer.OrdinalIgnoreCase);
+
+        var perProjectQuota = options.AllAnchors || options.FocusEdge is not null ? int.MaxValue : 2;
+        var totalSampleCap = options.AllAnchors || options.FocusEdge is not null ? int.MaxValue : 25;
+
+        var ruleTargetMask = new ulong[n];
+        for (var i = 0; i < n; i++)
+            ruleTargetMask[i] = matrix.ForbiddenMask[i] | matrix.StrictAllowedMask[i];
+
+        if (options.FocusEdge is { } focus
+            && matrix.IndexById.TryGetValue(focus.From, out var fIdx)
+            && matrix.IndexById.TryGetValue(focus.To, out var tIdx))
+        {
+            for (var i = 0; i < n; i++)
+                ruleTargetMask[i] = i == fIdx ? (1UL << tIdx) : 0UL;
+        }
+
+        ulong MatchTargetMaskCached(string? asm, string? ns, string? full, bool isUsing)
+        {
+            var key = (asm, ns, full, isUsing);
+            if (targetLayerCache.TryGetValue(key, out var cached))
+                return cached;
+
+            ulong mask = 0;
+            for (var i = 0; i < n; i++)
+            {
+                if (MatchesTarget(asm, ns, full, isUsing, matrix.Layers[i]))
+                    mask |= 1UL << i;
+            }
+
+            targetLayerCache[key] = mask;
+            return mask;
+        }
+
+        var projSampleCount = new Dictionary<(int From, int To), int>();
+
+        foreach (var proj in compiled)
+        {
+            var projName = proj.Project.AssemblyName;
+            ulong fromMask = 0;
+            foreach (var fi in LayerBitMatrix.EnumerateBits(matrix.InternalMask))
+            {
+                if (MatchesProject(proj, matrix.Layers[fi]))
+                    fromMask |= 1UL << fi;
+            }
+
+            index.ProjectLayerMasks[proj.Project.EffectiveId] = fromMask;
+            if (fromMask == 0)
+                continue;
+
+            foreach (var fi in LayerBitMatrix.EnumerateBits(fromMask))
+            {
+                index.LayerProjectCounts[fi]++;
+                index.LayerTypeCounts[fi] += proj.DeclaredTypes.Count;
+            }
+
+            ulong needSampleMask = 0;
+            if (collectSamples)
+            {
+                foreach (var fi in LayerBitMatrix.EnumerateBits(fromMask))
+                    needSampleMask |= ruleTargetMask[fi];
+            }
+
+            projSampleCount.Clear();
+            ulong diffAsmMask = 0;
+            ulong sameAsmMask = 0;
+
+            foreach (var pr in proj.Project.ProjectReferences)
+            {
+                var toMask = MatchTargetMaskCached(pr, null, null, false) & matrix.RefLayerMask;
+                if (toMask == 0)
+                    continue;
+
+                diffAsmMask |= toMask;
+                var hitMask = toMask & needSampleMask;
+                if (hitMask != 0)
+                {
+                    var witness = BuildProjectXmlWitness(proj.Project.ProjectPath, projName, repoRoot, "ProjectReference", pr);
+                    RecordProjectSamples(matrix, index, fromMask, hitMask, false, witness, perProjectQuota, totalSampleCap, projSampleCount, ruleTargetMask);
+                }
+            }
+
+            foreach (var pkg in proj.Project.PackageReferences)
+            {
+                var toMask = MatchTargetMaskCached(pkg, pkg, pkg, false) & matrix.RefLayerMask;
+                if (toMask == 0)
+                    continue;
+
+                diffAsmMask |= toMask;
+                var hitMask = toMask & needSampleMask;
+                if (hitMask != 0)
+                {
+                    var witness = BuildProjectXmlWitness(proj.Project.ProjectPath, projName, repoRoot, "PackageReference", pkg);
+                    RecordProjectSamples(matrix, index, fromMask, hitMask, false, witness, perProjectQuota, totalSampleCap, projSampleCount, ruleTargetMask);
+                }
+            }
+
+            foreach (var dep in proj.Dependencies)
+            {
+                var toMask = MatchTargetMaskCached(dep.TargetAssembly, dep.TargetNamespace, dep.TargetFullName, dep.IsUsingDirective);
+                if (toMask == 0)
+                    continue;
+
+                var isSameAsm = string.Equals(dep.TargetAssembly, projName, StringComparison.OrdinalIgnoreCase);
+                if (isSameAsm)
+                    sameAsmMask |= toMask & ~matrix.AssemblyLayerMask;
+                else
+                    diffAsmMask |= toMask;
+
+                var hitMask = toMask & needSampleMask;
+                if (hitMask != 0)
+                {
+                    var witness = new ViolationWitness(projName, dep.Detail, CodeEditAnchor: dep.CodeEditSpec);
+                    RecordProjectSamples(matrix, index, fromMask, hitMask, isSameAsm, witness, perProjectQuota, totalSampleCap, projSampleCount, ruleTargetMask);
+                }
+            }
+
+            foreach (var fi in LayerBitMatrix.EnumerateBits(fromMask))
+            {
+                var combinedTo = (diffAsmMask | sameAsmMask) & ~(1UL << fi);
+                foreach (var ti in LayerBitMatrix.EnumerateBits(combinedTo))
+                {
+                    if ((matrix.AssemblyLayerMask & (1UL << fi)) != 0
+                        && (matrix.AssemblyLayerMask & (1UL << ti)) != 0
+                        && (diffAsmMask & (1UL << ti)) == 0)
+                    {
+                        continue;
+                    }
+
+                    index.EdgeProjects[fi, ti].Add(projName);
+                }
+            }
+        }
+
+        return index;
+    }
+
+    private static void RecordProjectSamples(
+        LayerBitMatrix matrix,
+        LayerInteractionIndex index,
+        ulong fromMask,
+        ulong hitMask,
+        bool isSameAsm,
+        ViolationWitness witness,
+        int perProjectQuota,
+        int totalSampleCap,
+        Dictionary<(int From, int To), int> projSampleCount,
+        ulong[] ruleTargetMask)
+    {
+        foreach (var fi in LayerBitMatrix.EnumerateBits(fromMask))
+        {
+            var effectiveHit = hitMask & ruleTargetMask[fi] & ~(1UL << fi);
+            if (isSameAsm && (matrix.AssemblyLayerMask & (1UL << fi)) != 0)
+                effectiveHit &= ~matrix.AssemblyLayerMask;
+
+            foreach (var ti in LayerBitMatrix.EnumerateBits(effectiveHit))
+            {
+                var samples = index.EdgeSamples[fi, ti];
+                if (samples is not null && samples.Count >= totalSampleCap)
+                    continue;
+
+                var qKey = (fi, ti);
+                projSampleCount.TryGetValue(qKey, out var used);
+                if (used >= perProjectQuota)
+                    continue;
+
+                samples ??= index.EdgeSamples[fi, ti] = [];
+                var seen = index.EdgeSampleSeen[fi, ti] ??= new HashSet<(string, string, string)>();
+                if (seen.Add((witness.ProjectName, witness.FormatAnchor(), witness.TargetSymbol)))
+                {
+                    samples.Add(witness);
+                    projSampleCount[qKey] = used + 1;
+                }
+            }
+        }
+    }
+
+    private static IReadOnlyList<RoslynSourceProject> ResolveProjects(ArchitectureEngineOptions options) =>
+        options.InlineProjects is { Count: > 0 }
+            ? options.InlineProjects
+            : options.ProjectPaths is { Count: > 0 }
+                ? RoslynSessionLoader.LoadProjects(options.ProjectPaths, options.Configuration)
+                : RoslynSessionLoader.LoadFromSolutionOrRoot(options.SolutionPath, options.RepoRoot, options.Configuration);
+
     private sealed record CompiledProject(
         RoslynSourceProject Project,
         CSharpCompilation Compilation,
-        IReadOnlyList<(SyntaxTree Tree, SemanticModel Model, bool IsGenerated)> Trees,
         IReadOnlyList<INamedTypeSymbol> DeclaredTypes,
         IReadOnlyList<SymbolDependency> Dependencies);
 
@@ -282,10 +782,13 @@ public sealed class RoslynEngine : IArchitectureEngine
         string? TargetNamespace,
         string? TargetFullName,
         bool IsUsingDirective,
-        string DisplayLocation,
+        RelationSpec CodeEditSpec,
         string Detail);
 
-    private static IReadOnlyList<CompiledProject> CompileProjects(IReadOnlyList<RoslynSourceProject> projects)
+    private static IReadOnlyList<CompiledProject> CompileProjects(
+        IReadOnlyList<RoslynSourceProject> projects,
+        string? repoRoot,
+        Func<RoslynSourceProject, bool> shouldWalk)
     {
         var ordered = TopoSortProjects(projects);
         var builtByName = new Dictionary<string, CSharpCompilation>(StringComparer.OrdinalIgnoreCase);
@@ -332,51 +835,232 @@ public sealed class RoslynEngine : IArchitectureEngine
 
             builtByName[proj.AssemblyName] = compilation;
 
-            var modelEntries = treeEntries
-                .Select(t => (t.Tree, compilation.GetSemanticModel(t.Tree), t.IsGenerated))
-                .ToArray();
-
             var declaredTypes = new List<INamedTypeSymbol>();
             CollectDeclaredTypes(compilation.Assembly.GlobalNamespace, declaredTypes);
 
-            var deps = ExtractDependencies(proj, compilation, modelEntries);
-            compiled.Add(new CompiledProject(proj, compilation, modelEntries, declaredTypes, deps));
+            var deps = new List<SymbolDependency>();
+            if (shouldWalk(proj))
+            {
+                var seen = new HashSet<(string RelPath, string Member, string Needle, string? Asm, string? FullName, bool IsUsing)>(
+                    SymbolDepKeyComparer.OrdinalIgnoreCase);
+
+                foreach (var (tree, isGenerated) in treeEntries)
+                {
+                    if (isGenerated)
+                        continue;
+
+                    var model = compilation.GetSemanticModel(tree);
+                    var rawPath = string.IsNullOrEmpty(tree.FilePath) ? proj.AssemblyName : tree.FilePath;
+                    var relPath = NormalizeAnchorFilePath(rawPath, repoRoot);
+
+                    var walker = new DependencySyntaxWalker(model, relPath, deps, seen);
+                    walker.Visit(tree.GetRoot());
+                }
+            }
+
+            compiled.Add(new CompiledProject(proj, compilation, declaredTypes, deps));
         }
 
         return compiled;
     }
 
+    private sealed class DependencySyntaxWalker(
+        SemanticModel model,
+        string relPath,
+        List<SymbolDependency> deps,
+        HashSet<(string RelPath, string Member, string Needle, string? Asm, string? FullName, bool IsUsing)> seen) : CSharpSyntaxWalker
+    {
+        private readonly DocumentRef _docRef = DocumentRef.NewFile(LogicalPath.Create(relPath));
+        private readonly Stack<string> _memberStack = new();
+
+        public override void VisitMethodDeclaration(MethodDeclarationSyntax node) =>
+            WithMember(node.Identifier.Text, () => base.VisitMethodDeclaration(node));
+
+        public override void VisitConstructorDeclaration(ConstructorDeclarationSyntax node) =>
+            WithMember(node.Identifier.Text, () => base.VisitConstructorDeclaration(node));
+
+        public override void VisitPropertyDeclaration(PropertyDeclarationSyntax node) =>
+            WithMember(node.Identifier.Text, () => base.VisitPropertyDeclaration(node));
+
+        public override void VisitFieldDeclaration(FieldDeclarationSyntax node) =>
+            WithMember(node.Declaration.Variables.FirstOrDefault()?.Identifier.Text ?? "", () => base.VisitFieldDeclaration(node));
+
+        public override void VisitClassDeclaration(ClassDeclarationSyntax node) =>
+            WithMember(node.Identifier.Text, () => base.VisitClassDeclaration(node));
+
+        public override void VisitRecordDeclaration(RecordDeclarationSyntax node) =>
+            WithMember(node.Identifier.Text, () => base.VisitRecordDeclaration(node));
+
+        public override void VisitStructDeclaration(StructDeclarationSyntax node) =>
+            WithMember(node.Identifier.Text, () => base.VisitStructDeclaration(node));
+
+        public override void VisitInterfaceDeclaration(InterfaceDeclarationSyntax node) =>
+            WithMember(node.Identifier.Text, () => base.VisitInterfaceDeclaration(node));
+
+        public override void VisitUsingDirective(UsingDirectiveSyntax node)
+        {
+            if (node.Name is not null)
+            {
+                var info = model.GetSymbolInfo(node.Name);
+                var sym = info.Symbol ?? info.CandidateSymbols.FirstOrDefault();
+                RecordSymbol(sym, node, isUsing: true, fallbackName: node.Name.ToString());
+            }
+            base.VisitUsingDirective(node);
+        }
+
+        public override void VisitMemberAccessExpression(MemberAccessExpressionSyntax node)
+        {
+            var info = model.GetSymbolInfo(node);
+            var sym = info.Symbol ?? info.CandidateSymbols.FirstOrDefault();
+            if (sym is not null)
+                RecordSymbol(sym, node, isUsing: false);
+            base.VisitMemberAccessExpression(node);
+        }
+
+        public override void VisitObjectCreationExpression(ObjectCreationExpressionSyntax node)
+        {
+            var typeSym = model.GetTypeInfo(node).Type;
+            if (typeSym is not null)
+                RecordSymbol(typeSym, node, isUsing: false);
+            base.VisitObjectCreationExpression(node);
+        }
+
+        public override void VisitImplicitObjectCreationExpression(ImplicitObjectCreationExpressionSyntax node)
+        {
+            var typeSym = model.GetTypeInfo(node).Type;
+            if (typeSym is not null)
+                RecordSymbol(typeSym, node, isUsing: false);
+            base.VisitImplicitObjectCreationExpression(node);
+        }
+
+        public override void VisitIdentifierName(IdentifierNameSyntax node) => VisitTopTypeSyntax(node);
+        public override void VisitGenericName(GenericNameSyntax node) { VisitTopTypeSyntax(node); base.VisitGenericName(node); }
+        public override void VisitQualifiedName(QualifiedNameSyntax node) { VisitTopTypeSyntax(node); base.VisitQualifiedName(node); }
+
+        private void VisitTopTypeSyntax(TypeSyntax ts)
+        {
+            if (ts.Parent is TypeSyntax or MemberAccessExpressionSyntax or UsingDirectiveSyntax or QualifiedCrefSyntax)
+                return;
+
+            var typeSym = model.GetTypeInfo(ts).Type ?? model.GetSymbolInfo(ts).Symbol as ITypeSymbol;
+            if (typeSym is not null)
+                RecordSymbol(typeSym, ts, isUsing: false);
+        }
+
+        private void WithMember(string memberName, Action visit)
+        {
+            var pushed = !string.IsNullOrWhiteSpace(memberName);
+            if (pushed)
+                _memberStack.Push(memberName);
+            try { visit(); }
+            finally { if (pushed) _memberStack.Pop(); }
+        }
+
+        private void RecordSymbol(ISymbol? symbol, Microsoft.CodeAnalysis.SyntaxNode node, bool isUsing, string? fallbackName = null)
+        {
+            var memberName = _memberStack.Count > 0 ? _memberStack.Peek() : "";
+            var needle = SanitizeAnchorNeedle(node.ToString());
+            var codeEditSpec = BuildCodeEditSpec(memberName, needle);
+
+            if (symbol is ITypeSymbol typeSym)
+            {
+                foreach (var expanded in ExpandTypeSymbols(typeSym))
+                {
+                    if (expanded is IErrorTypeSymbol)
+                    {
+                        var errFull = expanded.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
+                            .Replace("global::", "", StringComparison.Ordinal);
+                        var errNs = expanded.ContainingNamespace is { IsGlobalNamespace: false } eNs
+                            ? eNs.ToDisplayString()
+                            : null;
+                        if (seen.Add((relPath, memberName, needle, null, errFull, isUsing)))
+                            deps.Add(new SymbolDependency(null, errNs, errFull, isUsing, codeEditSpec, errFull));
+                        continue;
+                    }
+
+                    if (expanded.SpecialType != SpecialType.None && expanded.ContainingNamespace?.ToDisplayString() != "System")
+                        continue;
+
+                    var asmName = expanded.ContainingAssembly?.Name;
+                    var nsName = expanded.ContainingNamespace is { IsGlobalNamespace: false } ns
+                        ? ns.ToDisplayString()
+                        : null;
+                    var fullName = expanded.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
+
+                    if (seen.Add((relPath, memberName, needle, asmName, fullName, isUsing)))
+                        deps.Add(new SymbolDependency(asmName, nsName, fullName, isUsing, codeEditSpec, fullName));
+                }
+                return;
+            }
+
+            if (symbol is INamespaceSymbol nsSym && !nsSym.IsGlobalNamespace)
+            {
+                var nsText = nsSym.ToDisplayString();
+                if (seen.Add((relPath, memberName, needle, null, nsText, isUsing)))
+                    deps.Add(new SymbolDependency(null, nsText, nsText, isUsing, codeEditSpec, nsText));
+                return;
+            }
+
+            if (symbol is { ContainingType: not null } memberSym)
+            {
+                RecordSymbol(memberSym.ContainingType, node, isUsing);
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(fallbackName) && seen.Add((relPath, memberName, needle, null, fallbackName, isUsing)))
+                deps.Add(new SymbolDependency(null, fallbackName, fallbackName, isUsing, codeEditSpec, fallbackName));
+        }
+
+        private RelationSpec BuildCodeEditSpec(string memberName, string needle)
+        {
+            var container = CodeEditWireEncoding.appendEditorHints(
+                ListModule.Empty<string>(),
+                FSharpOption<string>.None,
+                string.IsNullOrWhiteSpace(needle) ? FSharpOption<string>.None : FSharpOption<string>.Some(needle));
+
+            var symbolRef = new SymbolRef(container, memberName, FSharpOption<int>.None);
+            return RelationSpec.NewCodeEdit(CodeTarget.NewSymbol(_docRef, symbolRef));
+        }
+    }
+
     private static IReadOnlyList<RoslynSourceProject> TopoSortProjects(IReadOnlyList<RoslynSourceProject> projects)
     {
+        var byId = projects.ToDictionary(p => p.EffectiveId);
         var byName = projects.ToDictionary(p => p.AssemblyName, StringComparer.OrdinalIgnoreCase);
-        var state = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var state = new Dictionary<ProjectId, int>();
         var ordered = new List<RoslynSourceProject>(projects.Count);
 
         void Visit(RoslynSourceProject proj)
         {
-            if (state.TryGetValue(proj.AssemblyName, out var s))
-            {
-                if (s != 0)
-                    return;
-            }
+            var pid = proj.EffectiveId;
+            if (state.TryGetValue(pid, out var s) && s != 0)
+                return;
 
-            state[proj.AssemblyName] = 1;
-            foreach (var dep in proj.ProjectReferences)
+            state[pid] = 1;
+            if (proj.ProjectReferenceIds is { Count: > 0 })
             {
-                if (byName.TryGetValue(dep, out var depProj))
+                foreach (var depId in proj.ProjectReferenceIds)
                 {
-                    if (!state.ContainsKey(depProj.AssemblyName))
+                    if (byId.TryGetValue(depId, out var depProj) && !state.ContainsKey(depProj.EffectiveId))
+                        Visit(depProj);
+                }
+            }
+            else
+            {
+                foreach (var depName in proj.ProjectReferences)
+                {
+                    if (byName.TryGetValue(depName, out var depProj) && !state.ContainsKey(depProj.EffectiveId))
                         Visit(depProj);
                 }
             }
 
-            state[proj.AssemblyName] = 2;
+            state[pid] = 2;
             ordered.Add(proj);
         }
 
         foreach (var p in projects)
         {
-            if (!state.ContainsKey(p.AssemblyName))
+            if (!state.ContainsKey(p.EffectiveId))
                 Visit(p);
         }
 
@@ -400,7 +1084,6 @@ public sealed class RoslynEngine : IArchitectureEngine
             var fileName = Path.GetFileName(path);
             var simpleName = Path.GetFileNameWithoutExtension(path);
 
-            // Include only shared runtime BCL assemblies (skip tool-local packages such as ArchUnitNET / Roslyn itself).
             var isRuntimeDir = coreDir is not null
                 && string.Equals(Path.GetDirectoryName(path), coreDir, StringComparison.OrdinalIgnoreCase);
             var isStdName = fileName.StartsWith("System.", StringComparison.OrdinalIgnoreCase)
@@ -409,9 +1092,7 @@ public sealed class RoslynEngine : IArchitectureEngine
                 || string.Equals(simpleName, "Microsoft.CSharp", StringComparison.OrdinalIgnoreCase);
 
             if (isRuntimeDir && isStdName && File.Exists(path))
-            {
                 map.TryAdd(simpleName, MetadataCache.GetOrAdd(path, static p => MetadataReference.CreateFromFile(p)));
-            }
         }
 
         return map;
@@ -438,114 +1119,52 @@ public sealed class RoslynEngine : IArchitectureEngine
         }
     }
 
-    private static IReadOnlyList<SymbolDependency> ExtractDependencies(
-        RoslynSourceProject proj,
-        CSharpCompilation compilation,
-        (SyntaxTree Tree, SemanticModel Model, bool IsGenerated)[] trees)
+    private static ViolationWitness BuildProjectXmlWitness(
+        string? projectPath,
+        string fallbackName,
+        string? repoRoot,
+        string element,
+        string item)
     {
-        var deps = new List<SymbolDependency>();
-        var seen = new HashSet<(string Loc, string? Asm, string? FullName, bool IsUsing)>(StringComparerTupleComparer.OrdinalIgnoreCase);
+        var rawPath = string.IsNullOrWhiteSpace(projectPath) ? fallbackName : projectPath;
+        var relPath = NormalizeAnchorFilePath(rawPath, repoRoot);
+        var fallback = $"[Kind:CodeEdit; File:{relPath}; Element:{element}; Text:{SanitizeAnchorNeedle(item)}]";
+        return new ViolationWitness(fallbackName, item, FallbackLocation: fallback);
+    }
 
-        void AddSymbol(ISymbol? symbol, Location loc, bool isUsing, string? fallbackName = null)
+    private static string NormalizeAnchorFilePath(string rawPath, string? repoRoot)
+    {
+        if (!string.IsNullOrWhiteSpace(repoRoot))
         {
-            var lineSpan = loc.GetLineSpan();
-            var line = lineSpan.StartLinePosition.Line + 1;
-            var col = lineSpan.StartLinePosition.Character + 1;
-            var filePath = string.IsNullOrEmpty(lineSpan.Path) ? proj.AssemblyName : lineSpan.Path;
-            var displayLoc = $"{filePath}({line},{col})";
-
-            if (symbol is ITypeSymbol typeSym)
+            try
             {
-                foreach (var expanded in ExpandTypeSymbols(typeSym))
-                {
-                    if (expanded is IErrorTypeSymbol)
-                    {
-                        var errFull = expanded.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
-                            .Replace("global::", "", StringComparison.Ordinal);
-                        var errNs = expanded.ContainingNamespace is { IsGlobalNamespace: false } eNs
-                            ? eNs.ToDisplayString()
-                            : null;
-                        if (seen.Add((displayLoc, null, errFull, isUsing)))
-                            deps.Add(new SymbolDependency(null, errNs, errFull, isUsing, displayLoc, errFull));
-                        continue;
-                    }
-
-                    if (expanded.SpecialType != SpecialType.None && expanded.ContainingNamespace?.ToDisplayString() != "System")
-                        continue;
-
-                    var asmName = expanded.ContainingAssembly?.Name;
-                    var nsName = expanded.ContainingNamespace is { IsGlobalNamespace: false } ns
-                        ? ns.ToDisplayString()
-                        : null;
-                    var fullName = expanded.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
-
-                    if (seen.Add((displayLoc, asmName, fullName, isUsing)))
-                        deps.Add(new SymbolDependency(asmName, nsName, fullName, isUsing, displayLoc, fullName));
-                }
-                return;
+                var fullRoot = Path.GetFullPath(repoRoot);
+                var fullFile = Path.GetFullPath(rawPath);
+                if (fullFile.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
+                    return Path.GetRelativePath(fullRoot, fullFile).Replace('\\', '/');
             }
-
-            if (symbol is INamespaceSymbol nsSym && !nsSym.IsGlobalNamespace)
+            catch
             {
-                var nsText = nsSym.ToDisplayString();
-                if (seen.Add((displayLoc, null, nsText, isUsing)))
-                    deps.Add(new SymbolDependency(null, nsText, nsText, isUsing, displayLoc, nsText));
-                return;
-            }
-
-            if (symbol is { ContainingType: not null } memberSym)
-            {
-                AddSymbol(memberSym.ContainingType, loc, isUsing);
-                return;
-            }
-
-            if (!string.IsNullOrWhiteSpace(fallbackName) && seen.Add((displayLoc, null, fallbackName, isUsing)))
-                deps.Add(new SymbolDependency(null, fallbackName, fallbackName, isUsing, displayLoc, fallbackName));
-        }
-
-        foreach (var (tree, model, isGenerated) in trees)
-        {
-            if (isGenerated)
-                continue;
-
-            var root = tree.GetRoot();
-
-            foreach (var u in root.DescendantNodes().OfType<UsingDirectiveSyntax>())
-            {
-                if (u.Name is null)
-                    continue;
-                var info = model.GetSymbolInfo(u.Name);
-                var sym = info.Symbol ?? info.CandidateSymbols.FirstOrDefault();
-                AddSymbol(sym, u.Name.GetLocation(), isUsing: true, fallbackName: u.Name.ToString());
-            }
-
-            foreach (var ma in root.DescendantNodes().OfType<MemberAccessExpressionSyntax>())
-            {
-                var info = model.GetSymbolInfo(ma);
-                var sym = info.Symbol ?? info.CandidateSymbols.FirstOrDefault();
-                if (sym is not null)
-                    AddSymbol(sym, ma.GetLocation(), isUsing: false);
-            }
-
-            foreach (var oc in root.DescendantNodes().OfType<BaseObjectCreationExpressionSyntax>())
-            {
-                var typeSym = model.GetTypeInfo(oc).Type;
-                if (typeSym is not null)
-                    AddSymbol(typeSym, oc.GetLocation(), isUsing: false);
-            }
-
-            foreach (var ts in root.DescendantNodes().OfType<TypeSyntax>())
-            {
-                if (ts.Parent is TypeSyntax or MemberAccessExpressionSyntax or UsingDirectiveSyntax or QualifiedCrefSyntax)
-                    continue;
-
-                var typeSym = model.GetTypeInfo(ts).Type ?? model.GetSymbolInfo(ts).Symbol as ITypeSymbol;
-                if (typeSym is not null)
-                    AddSymbol(typeSym, ts.GetLocation(), isUsing: false);
+                // Ignore synthetic non-filesystem paths (e.g. inline tests).
             }
         }
 
-        return deps;
+        return rawPath.Replace('\\', '/');
+    }
+
+    private static string SanitizeAnchorNeedle(string raw)
+    {
+        var sanitized = RelationWireBoundary.SanitizeTextNeedle(raw);
+        var bracketIdx = sanitized.IndexOfAny(['[', ']']);
+        if (bracketIdx > 0)
+            sanitized = sanitized[..bracketIdx];
+        else if (bracketIdx == 0)
+            sanitized = sanitized.Replace("[", "", StringComparison.Ordinal).Replace("]", "", StringComparison.Ordinal);
+
+        if (sanitized.Length > 64)
+            sanitized = sanitized[..64];
+
+        return sanitized.Trim();
     }
 
     private static IEnumerable<ITypeSymbol> ExpandTypeSymbols(ITypeSymbol type)
@@ -574,108 +1193,16 @@ public sealed class RoslynEngine : IArchitectureEngine
         }
     }
 
-    private static ArchCheckResult EvaluateNotDependOn(
-        IReadOnlyList<CompiledProject> compiled,
-        LayerDef fromLayer,
-        LayerDef toLayer,
-        string? docComment,
-        string kindLabel)
-    {
-        var ruleId = $"{kindLabel} {fromLayer.Id} -> {toLayer.Id}";
-        var fromProjects = compiled.Where(c => MatchesProject(c, fromLayer)).ToArray();
-
-        if (fromProjects.Length == 0)
-        {
-            return new ArchCheckResult(
-                ruleId,
-                fromLayer.Id,
-                toLayer.Id,
-                true,
-                true,
-                $"Skipped '{ruleId}': layer '{fromLayer.Id}' matched 0 C# projects.",
-                docComment,
-                []);
-        }
-
-        var violations = new List<string>();
-        var totalTypesChecked = fromProjects.Sum(p => p.DeclaredTypes.Count);
-
-        foreach (var proj in fromProjects)
-        {
-            var projName = proj.Project.AssemblyName;
-
-            if (toLayer.Kind is LayerKind.Assembly or LayerKind.External)
-            {
-                foreach (var pr in proj.Project.ProjectReferences)
-                {
-                    if (MatchesTarget(pr, null, null, isUsingDirective: false, toLayer))
-                    {
-                        var srcFile = proj.Project.ProjectPath ?? projName;
-                        violations.Add($"{srcFile}: ProjectReference -> {pr}");
-                    }
-                }
-
-                foreach (var pkg in proj.Project.PackageReferences)
-                {
-                    if (MatchesTarget(pkg, pkg, pkg, isUsingDirective: false, toLayer))
-                    {
-                        var srcFile = proj.Project.ProjectPath ?? projName;
-                        violations.Add($"{srcFile}: PackageReference -> {pkg}");
-                    }
-                }
-            }
-
-            foreach (var dep in proj.Dependencies)
-            {
-                // Skip self-assembly dependencies when rule is between distinct assembly layers.
-                if (fromLayer.Kind == LayerKind.Assembly
-                    && toLayer.Kind == LayerKind.Assembly
-                    && string.Equals(dep.TargetAssembly, projName, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                if (MatchesTarget(dep.TargetAssembly, dep.TargetNamespace, dep.TargetFullName, dep.IsUsingDirective, toLayer))
-                {
-                    violations.Add($"{dep.DisplayLocation}: {projName} depends on {dep.Detail}");
-                }
-            }
-        }
-
-        var distinctViolations = violations.Distinct(StringComparer.Ordinal).Take(25).ToArray();
-        if (distinctViolations.Length == 0)
-        {
-            return new ArchCheckResult(
-                ruleId,
-                fromLayer.Id,
-                toLayer.Id,
-                true,
-                false,
-                $"PASS {ruleId} ({fromProjects.Length} projects, {totalTypesChecked} types checked)",
-                docComment,
-                []);
-        }
-
-        return new ArchCheckResult(
-            ruleId,
-            fromLayer.Id,
-            toLayer.Id,
-            false,
-            false,
-            $"FAIL {ruleId} ({distinctViolations.Length} violations)",
-            docComment,
-            distinctViolations);
-    }
-
     private static IEnumerable<ArchCheckResult> EvaluateProjectCycles(
+        LayerBitMatrix matrix,
         IReadOnlyList<CompiledProject> compiled,
-        IReadOnlyDictionary<string, LayerDef> layersById,
-        IReadOnlyList<string> cycleLayerIds)
+        IReadOnlyDictionary<ProjectId, ulong> projectLayerMasks,
+        IReadOnlyList<LayerId> cycleLayerIds)
     {
-        var scopedLayers = new List<LayerDef>();
+        ulong scopedMask = 0;
         foreach (var id in cycleLayerIds)
         {
-            if (!layersById.TryGetValue(id, out var layer))
+            if (!matrix.IndexById.TryGetValue(id, out var idx))
             {
                 yield return new ArchCheckResult(
                     $"no_cycles {id}",
@@ -688,12 +1215,11 @@ public sealed class RoslynEngine : IArchitectureEngine
                     []);
                 yield break;
             }
-
-            scopedLayers.Add(layer);
+            scopedMask |= 1UL << idx;
         }
 
         var scopedProjects = compiled
-            .Where(c => scopedLayers.Any(l => MatchesProject(c, l)))
+            .Where(c => projectLayerMasks.TryGetValue(c.Project.EffectiveId, out var mask) && (mask & scopedMask) != 0)
             .ToArray();
 
         var assemblyNames = scopedProjects
@@ -742,6 +1268,9 @@ public sealed class RoslynEngine : IArchitectureEngine
         }
         else
         {
+            var witnesses = cycles
+                .Select(c => new ViolationWitness("cycle", c, FallbackLocation: c))
+                .ToArray();
             yield return new ArchCheckResult(
                 "no_cycles",
                 null,
@@ -750,7 +1279,7 @@ public sealed class RoslynEngine : IArchitectureEngine
                 false,
                 $"FAIL no_cycles ({cycles.Count} cycle(s) found)",
                 null,
-                cycles);
+                witnesses);
         }
     }
 
@@ -816,19 +1345,43 @@ public sealed class RoslynEngine : IArchitectureEngine
         return false;
     }
 
-    private sealed class StringComparerTupleComparer : IEqualityComparer<(string Loc, string? Asm, string? FullName, bool IsUsing)>
+    private sealed class TargetKeyComparer : IEqualityComparer<(string? Asm, string? Ns, string? Full, bool IsUsing)>
     {
-        public static readonly StringComparerTupleComparer OrdinalIgnoreCase = new();
+        public static readonly TargetKeyComparer OrdinalIgnoreCase = new();
 
-        public bool Equals((string Loc, string? Asm, string? FullName, bool IsUsing) x, (string Loc, string? Asm, string? FullName, bool IsUsing) y) =>
-            StringComparer.OrdinalIgnoreCase.Equals(x.Loc, y.Loc)
+        public bool Equals((string? Asm, string? Ns, string? Full, bool IsUsing) x, (string? Asm, string? Ns, string? Full, bool IsUsing) y) =>
+            StringComparer.OrdinalIgnoreCase.Equals(x.Asm, y.Asm)
+            && StringComparer.OrdinalIgnoreCase.Equals(x.Ns, y.Ns)
+            && StringComparer.OrdinalIgnoreCase.Equals(x.Full, y.Full)
+            && x.IsUsing == y.IsUsing;
+
+        public int GetHashCode((string? Asm, string? Ns, string? Full, bool IsUsing) obj) =>
+            HashCode.Combine(
+                obj.Asm is null ? 0 : StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Asm),
+                obj.Ns is null ? 0 : StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Ns),
+                obj.Full is null ? 0 : StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Full),
+                obj.IsUsing);
+    }
+
+    private sealed class SymbolDepKeyComparer : IEqualityComparer<(string RelPath, string Member, string Needle, string? Asm, string? FullName, bool IsUsing)>
+    {
+        public static readonly SymbolDepKeyComparer OrdinalIgnoreCase = new();
+
+        public bool Equals(
+            (string RelPath, string Member, string Needle, string? Asm, string? FullName, bool IsUsing) x,
+            (string RelPath, string Member, string Needle, string? Asm, string? FullName, bool IsUsing) y) =>
+            StringComparer.OrdinalIgnoreCase.Equals(x.RelPath, y.RelPath)
+            && StringComparer.Ordinal.Equals(x.Member, y.Member)
+            && StringComparer.Ordinal.Equals(x.Needle, y.Needle)
             && StringComparer.OrdinalIgnoreCase.Equals(x.Asm, y.Asm)
             && StringComparer.OrdinalIgnoreCase.Equals(x.FullName, y.FullName)
             && x.IsUsing == y.IsUsing;
 
-        public int GetHashCode((string Loc, string? Asm, string? FullName, bool IsUsing) obj) =>
+        public int GetHashCode((string RelPath, string Member, string Needle, string? Asm, string? FullName, bool IsUsing) obj) =>
             HashCode.Combine(
-                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Loc),
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.RelPath),
+                StringComparer.Ordinal.GetHashCode(obj.Member),
+                StringComparer.Ordinal.GetHashCode(obj.Needle),
                 obj.Asm is null ? 0 : StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Asm),
                 obj.FullName is null ? 0 : StringComparer.OrdinalIgnoreCase.GetHashCode(obj.FullName),
                 obj.IsUsing);

@@ -21,6 +21,7 @@
 | [0067](./GUIDERS-ADR-0067-language-profile-federation-model.md) | Accepted · Phase 0 | Concept graph SSOT; SqlScript + dialect flavours (Studio) |
 | [0068](./GUIDERS-ADR-0068-everything-as-code-gdl-rails.md) | Accepted · Charter | EaC on GDL declare→emit→enforce; DashSpec vs Forge quarries; cross-enrichment |
 | [0070](./GUIDERS-ADR-0070-declarative-architecture-spec-and-pluggable-engines.md) | Accepted | Declarative `.arch` spec over `Language.Parse` + pluggable `engine` (`archunitnet` / direct `roslyn` API / `graphviz`·`mermaid`·`plantuml`) |
+| [0071](./GUIDERS-ADR-0071-dark-cockpit-architecture-oracle-and-session-anchors.md) | Proposed | Dark Cockpit (`graph --actual`), `IdeSession` + `CodeEdit` anchors, and linear bitmask aggregation |
 
 ## Related repos
 

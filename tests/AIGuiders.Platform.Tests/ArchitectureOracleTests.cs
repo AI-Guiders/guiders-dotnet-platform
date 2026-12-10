@@ -1,3 +1,5 @@
+using AIGuiders.Platform.Execution.Language.CSharp.Relations;
+using AIGuiders.Platform.Execution.LanguageIntelligence.Relations;
 using AIGuiders.Platform.Modeling.Language.Parse;
 using AIGuiders.Platform.Modeling.Language.Parse.Document;
 using AIGuiders.Platform.Modeling.Language.Parse.Project;
@@ -85,15 +87,16 @@ public sealed class ArchitectureOracleTests
         var report = new ArchUnitNetEngine().Verify(spec, new ArchitectureEngineOptions(assemblies));
 
         Assert.False(report.Passed);
-        Assert.Contains(report.Results, r => !r.Passed && r.From == "execution" && r.To == "modeling" && r.Violations.Count > 0);
+        Assert.Contains(report.Results, r => !r.Passed && r.From == new LayerId("execution") && r.To == new LayerId("modeling") && r.Violations.Count > 0);
 
-        var dot = DiagramRenderEngine.Render(spec, DiagramFormat.Dot, report);
-        var mermaid = DiagramRenderEngine.Render(spec, DiagramFormat.Mermaid, report);
-        var puml = DiagramRenderEngine.Render(spec, DiagramFormat.PlantUml, report);
+        var scene = ArchitectureKernel.BuildDeclaredScene(spec, [report]);
+        var elk = ArchitectureRenderPipeline.Render(scene, "elk").Text;
+        var abeta = ArchitectureRenderPipeline.Render(scene, "abeta").Text;
 
-        Assert.Contains("VIOLATION", dot);
-        Assert.Contains("VIOLATION", mermaid);
-        Assert.Contains("VIOLATION", puml);
+        Assert.Contains("layout: elk", elk);
+        Assert.Contains("VIOLATION", elk);
+        Assert.Contains("architecture-beta", abeta);
+        Assert.Contains("service execution", abeta);
     }
 
     [Fact]
@@ -230,13 +233,49 @@ public sealed class ArchitectureOracleTests
 
         var fsRule = Assert.Single(report.Results, r => r.RuleId == "forbid modeling -> fs_io");
         Assert.False(fsRule.Passed);
-        Assert.Contains(fsRule.Violations, v => v.Contains("ModelProbe.cs(6,", StringComparison.Ordinal) && v.Contains("System.IO.File", StringComparison.Ordinal));
-        // `using System.IO;` on line 1 alone must not trigger the Api rule.
-        Assert.DoesNotContain(fsRule.Violations, v => v.StartsWith("ModelProbe.cs(1,", StringComparison.Ordinal));
+        var fsWitness = Assert.Single(fsRule.Violations, v => v.TargetSymbol.Contains("System.IO.File", StringComparison.Ordinal) && v.CodeEditAnchor is not null);
+        // `using System.IO;` alone must not trigger the Api rule.
+        Assert.DoesNotContain(fsRule.Violations, v => v.FormatAnchor().Contains("using System.IO", StringComparison.Ordinal));
+
+        // Direct typed RelationSpec.CodeEdit resolution without string round-tripping:
+        var directResolved = CSharpBracketAnchorResolve.TryResolve(
+            "ModelProbe.cs",
+            modelingCleanUsing.Sources[0].Text,
+            fsWitness.CodeEditAnchor!,
+            out var directRange,
+            out var directDetail);
+        Assert.True(directResolved, $"Failed to resolve typed CodeEditAnchor: {directDetail}");
+        Assert.Equal(6, directRange.LineStart);
+
+        // Printed bracket anchor also round-trips cleanly via RelationSpecWireBoundary:
+        var anchorText = fsWitness.FormatAnchor();
+        var parsedSpec = RelationSpecWireBoundary.TryParseKindSpec(anchorText);
+        Assert.NotNull(parsedSpec);
+        var wireResolved = CSharpBracketAnchorResolve.TryResolve(
+            "ModelProbe.cs",
+            modelingCleanUsing.Sources[0].Text,
+            parsedSpec!,
+            out var wireRange,
+            out var wireDetail);
+        Assert.True(wireResolved, $"Failed to resolve wire '{anchorText}': {wireDetail}");
+        Assert.Equal(6, wireRange.LineStart);
 
         var layerRule = Assert.Single(report.Results, r => r.RuleId == "forbid modeling -> execution");
         Assert.False(layerRule.Passed);
-        Assert.Contains(layerRule.Violations, v => v.Contains("ModelProbe.cs(7,", StringComparison.Ordinal));
+        Assert.Contains(layerRule.Violations, v => v.FormatAnchor().Contains("Member:Bad", StringComparison.Ordinal));
+
+        // Dark Cockpit render must hide Allowed edges when includeAllowed=false and emit ELK + A-beta cleanly.
+        var actualEdges = new RoslynEngine().DiscoverActualEdges(
+            spec,
+            new ArchitectureEngineOptions([], InlineProjects: [execProject, modelingCleanUsing]));
+        var darkScene = ArchitectureKernel.BuildActualSceneFromEdges(spec, actualEdges, includeAllowed: false);
+        var darkElk = ArchitectureRenderPipeline.Render(darkScene, "elk").Text;
+        var darkAbeta = ArchitectureRenderPipeline.Render(darkScene, "abeta").Text;
+        Assert.Contains("layout: elk", darkElk);
+        Assert.Contains("VIOLATION", darkElk);
+        Assert.Contains("1 proj", darkElk);
+        Assert.Contains("architecture-beta", darkAbeta);
+        Assert.Contains("service modeling", darkAbeta);
     }
 
     [Fact]
@@ -286,7 +325,7 @@ public sealed class ArchitectureOracleTests
             new ArchitectureEngineOptions([], InlineProjects: [projA, projB]));
 
         Assert.False(report.Passed);
-        Assert.Contains(report.Results, r => !r.Passed && r.RuleId == "no_cycles" && r.Violations.Any(v => v.Contains("Alpha.Core", StringComparison.Ordinal)));
+        Assert.Contains(report.Results, r => !r.Passed && r.RuleId == "no_cycles" && r.Violations.Any(v => v.TargetSymbol.Contains("Alpha.Core", StringComparison.Ordinal)));
         Assert.Contains(report.Results, r => !r.Passed && r.RuleId.StartsWith("strict_allow", StringComparison.Ordinal));
     }
 
@@ -321,6 +360,78 @@ public sealed class ArchitectureOracleTests
         Assert.False(report.Passed);
         var fsRule = Assert.Single(report.Results, r => r.RuleId == "forbid execution -> fs_io");
         Assert.False(fsRule.Passed);
-        Assert.Contains(fsRule.Violations, v => v.Contains(".cs(", StringComparison.Ordinal));
+        Assert.Contains(fsRule.Violations, v => v.CodeEditAnchor is not null && v.FormatAnchor().Contains("[Kind:CodeEdit; File:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Spec_invariant_laws_catch_contradictions_and_unknown_layers()
+    {
+        const string badSpec = """
+            module architecture contradictory
+            namespace Test.Arch
+
+            layers
+                | id | kind     | pattern     |
+                | a  | assembly | Test.A.*    |
+                | b  | assembly | Test.B.*    |
+            end layers
+
+            allow
+                a -> b
+            end allow
+
+            forbid
+                a -> b
+                a -> ghost
+            end forbid
+
+            invariants
+                no_cycles = [a, missing_layer]
+            end invariants
+
+            end architecture
+            """;
+
+        var spec = LoadInlineSpec(badSpec);
+        Assert.True(spec.HasErrors);
+        Assert.Contains(spec.Diagnostics, d => d.Diagnostic.Code?.Value == "ARCH004");
+        Assert.Contains(spec.Diagnostics, d => d.Diagnostic.Code?.Value == "ARCH003");
+        Assert.Contains(spec.Diagnostics, d => d.Diagnostic.Code?.Value == "ARCH005");
+    }
+
+    [Fact]
+    public void Architecture_beta_renderer_chains_junction_buses_without_port_collisions()
+    {
+        var nodes = new[]
+        {
+            new SceneNode(new LayerId("n1"), LayerKind.Assembly, SceneGroup.Platform),
+            new SceneNode(new LayerId("n2"), LayerKind.Assembly, SceneGroup.Platform),
+            new SceneNode(new LayerId("n3"), LayerKind.Assembly, SceneGroup.Platform),
+            new SceneNode(new LayerId("n4"), LayerKind.Assembly, SceneGroup.Platform),
+            new SceneNode(new LayerId("hub"), LayerKind.Api, SceneGroup.Boundaries),
+        };
+
+        var edges = new[]
+        {
+            new SceneEdge(new LayerId("n1"), new LayerId("hub"), ActualEdgeStatus.Forbidden, ["N1"]),
+            new SceneEdge(new LayerId("n2"), new LayerId("hub"), ActualEdgeStatus.Forbidden, ["N2"]),
+            new SceneEdge(new LayerId("n3"), new LayerId("hub"), ActualEdgeStatus.Forbidden, ["N3"]),
+            new SceneEdge(new LayerId("n4"), new LayerId("hub"), ActualEdgeStatus.Forbidden, ["N4"]),
+        };
+
+        var scene = new ArchitectureScene("bus_test", IsActual: true, DarkCockpit: true, nodes, edges);
+        var busGraph = MermaidArchitectureBetaRenderer.BuildBusGraph(scene);
+
+        Assert.Equal(2, busGraph.Nodes.Count(n => n.Kind == BusNodeKind.Junction));
+        // Graph invariant: no two edges may land on the same (ToId, ToPort) on any junction or service.
+        var usedInputs = new HashSet<(string ToId, BusPort ToPort)>();
+        foreach (var e in busGraph.Edges)
+            Assert.True(usedInputs.Add((e.ToId, e.ToPort)), $"Port collision at {e.ToId}:{e.ToPort}");
+
+        var abeta = ArchitectureRenderPipeline.Render(scene, "abeta").Text;
+        Assert.Contains("junction bus_hub_0", abeta);
+        Assert.Contains("junction bus_hub_1", abeta);
+        Assert.Contains("bus_hub_0:R --> L:bus_hub_1", abeta);
+        Assert.Contains("bus_hub_1:R --> L:hub", abeta);
     }
 }

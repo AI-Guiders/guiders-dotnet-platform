@@ -13,6 +13,10 @@
     <PackageReference Include="TngTech.ArchUnitNET" Version="0.13.5" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\src\AIGuiders.Platform.Execution.Ide.Session\AIGuiders.Platform.Execution.Ide.Session.csproj" />
+    <ProjectReference Include="..\..\src\AIGuiders.Platform.Execution.Language.CSharp.Relations\AIGuiders.Platform.Execution.Language.CSharp.Relations.csproj" />
+  </ItemGroup>
+  <ItemGroup>
     <None Include="specs\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

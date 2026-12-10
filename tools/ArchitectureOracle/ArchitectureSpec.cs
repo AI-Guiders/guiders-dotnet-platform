@@ -10,6 +10,25 @@ using Microsoft.FSharp.Core;
 
 namespace AIGuiders.Platform.Tools.ArchitectureOracle;
 
+public readonly record struct LayerId : IEquatable<LayerId>
+{
+    public string Value { get; }
+
+    public LayerId(string value)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(value);
+        Value = value.Trim();
+    }
+
+    public bool Equals(LayerId other) =>
+        StringComparer.OrdinalIgnoreCase.Equals(Value, other.Value);
+
+    public override int GetHashCode() =>
+        StringComparer.OrdinalIgnoreCase.GetHashCode(Value ?? "");
+
+    public override string ToString() => Value ?? "";
+}
+
 public enum LayerKind
 {
     Assembly,
@@ -18,7 +37,7 @@ public enum LayerKind
     Api,
 }
 
-public sealed record LayerDef(string Id, LayerKind Kind, string[] Patterns);
+public sealed record LayerDef(LayerId Id, LayerKind Kind, string[] Patterns);
 
 public enum ArchEdgeKind
 {
@@ -26,7 +45,7 @@ public enum ArchEdgeKind
     Forbid,
 }
 
-public sealed record ArchEdgeRule(string From, string To, ArchEdgeKind Kind, string? DocComment);
+public sealed record ArchEdgeRule(LayerId From, LayerId To, ArchEdgeKind Kind, string? DocComment);
 
 public sealed record ArchitectureSpec(
     string Name,
@@ -35,7 +54,7 @@ public sealed record ArchitectureSpec(
     IReadOnlyList<ArchEdgeRule> AllowRules,
     IReadOnlyList<ArchEdgeRule> ForbidRules,
     bool StrictAllow,
-    IReadOnlyList<string> NoCycles,
+    IReadOnlyList<LayerId> NoCycles,
     IReadOnlyList<CompiledUnitDiagnostic> Diagnostics)
 {
     public bool HasErrors =>
@@ -85,10 +104,10 @@ public static class ArchitectureSpecLoader
             ?? result.Units.FirstOrDefault();
 
         var layers = new List<LayerDef>();
-        var allowDocs = new Dictionary<(string From, string To), string>(TupleComparer.OrdinalIgnoreCase);
-        var forbidDocs = new Dictionary<(string From, string To), string>(TupleComparer.OrdinalIgnoreCase);
+        var allowDocs = new Dictionary<(LayerId From, LayerId To), string>();
+        var forbidDocs = new Dictionary<(LayerId From, LayerId To), string>();
         var strictAllow = false;
-        var noCycles = new List<string>();
+        var noCycles = new List<LayerId>();
         string? ns = null;
         var name = fallbackName;
         var diagnostics = result.Diagnostics.ToList();
@@ -144,7 +163,7 @@ public static class ArchitectureSpecLoader
                                 }
                                 else if (key == "no_cycles")
                                 {
-                                    noCycles.AddRange(ExtractValueItems(prop));
+                                    noCycles.AddRange(ExtractValueItems(prop).Select(s => new LayerId(s)));
                                 }
                             }
                             break;
@@ -171,8 +190,8 @@ public static class ArchitectureSpecLoader
                 continue;
 
             var scopeName = UnwrapOption(edge.Scope)?.Path.Text ?? "";
-            var from = edge.From.Path.Text;
-            var to = edge.To.Path.Text;
+            var from = new LayerId(edge.From.Path.Text);
+            var to = new LayerId(edge.To.Path.Text);
 
             if (string.Equals(scopeName, "allow", StringComparison.OrdinalIgnoreCase))
             {
@@ -186,7 +205,7 @@ public static class ArchitectureSpecLoader
             }
         }
 
-        return new ArchitectureSpec(
+        var spec = new ArchitectureSpec(
             name,
             ns,
             layers,
@@ -195,6 +214,13 @@ public static class ArchitectureSpecLoader
             strictAllow,
             noCycles,
             diagnostics);
+
+        var unitPath = unit?.Path ?? fallbackName;
+        var lawDiags = ArchitectureInvariantLaws.Evaluate(spec, unitPath);
+        if (lawDiags.Count == 0)
+            return spec;
+
+        return spec with { Diagnostics = [.. diagnostics, .. lawDiags] };
     }
 
     private static Construct.Declaration<LayerDef> CreateLayersDeclaration(List<LayerDef> sink)
@@ -202,10 +228,10 @@ public static class ArchitectureSpecLoader
         var vocab = ListModule.OfSeq(["id", "kind", "pattern"]);
         var cellsToRow = FuncConvert.FromFunc<FSharpMap<string, string>, LayerDef>(map =>
         {
-            var id = Construct.requireCell(map, "layers", "<layer>", "id");
+            var idRaw = Construct.requireCell(map, "layers", "<layer>", "id");
             var kindOpt = Construct.tryCell(map, "kind");
             var kindRaw = UnwrapOption(kindOpt) ?? "assembly";
-            var patternRaw = Construct.requireCell(map, "layers", id, "pattern");
+            var patternRaw = Construct.requireCell(map, "layers", idRaw, "pattern");
             var patterns = PipeTable.splitCsv(patternRaw);
 
             var kind = kindRaw.Trim().ToLowerInvariant() switch
@@ -216,7 +242,7 @@ public static class ArchitectureSpecLoader
                 _ => LayerKind.Assembly,
             };
 
-            return new LayerDef(id, kind, patterns);
+            return new LayerDef(new LayerId(idRaw), kind, patterns);
         });
 
         var constructRow = FuncConvert.FromAction<LayerDef>(sink.Add);
@@ -227,7 +253,7 @@ public static class ArchitectureSpecLoader
         SurfaceAstNode[] members,
         string? blockDoc,
         IReadOnlyDictionary<Identity<SyntaxNode, NumericId>, string> docsByNodeId,
-        Dictionary<(string From, string To), string> target)
+        Dictionary<(LayerId From, LayerId To), string> target)
     {
         foreach (var m in members)
         {
@@ -236,7 +262,7 @@ public static class ArchitectureSpecLoader
                 var link = linkNode.Item;
                 var doc = docsByNodeId.TryGetValue(link.Id, out var lineDoc) ? lineDoc : blockDoc;
                 if (!string.IsNullOrWhiteSpace(doc))
-                    target[(link.FromNode, link.ToNode)] = doc;
+                    target[(new LayerId(link.FromNode), new LayerId(link.ToNode))] = doc;
             }
         }
     }
@@ -255,18 +281,64 @@ public static class ArchitectureSpecLoader
 
         return PipeTable.splitBracketOrCommaItems(prop.ValueText);
     }
+}
 
-    private sealed class TupleComparer : IEqualityComparer<(string From, string To)>
+public static class ArchitectureInvariantLaws
+{
+    public static IReadOnlyList<CompiledUnitDiagnostic> Evaluate(ArchitectureSpec spec, string unitPath)
     {
-        public static readonly TupleComparer OrdinalIgnoreCase = new();
+        var diags = new List<CompiledUnitDiagnostic>();
 
-        public bool Equals((string From, string To) x, (string From, string To) y) =>
-            StringComparer.OrdinalIgnoreCase.Equals(x.From, y.From) &&
-            StringComparer.OrdinalIgnoreCase.Equals(x.To, y.To);
+        void AddError(string code, string message)
+        {
+            var d = new LanguageDiagnostic(
+                new SourceSpan(0, 0, 0, 0),
+                message,
+                LanguageDiagnosticSeverity.Error,
+                FSharpOption<string>.Some(code));
+            diags.Add(new CompiledUnitDiagnostic(unitPath, d));
+        }
 
-        public int GetHashCode((string From, string To) obj) =>
-            HashCode.Combine(
-                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.From),
-                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.To));
+        var layerIds = new HashSet<LayerId>();
+        foreach (var layer in spec.Layers)
+        {
+            if (!layerIds.Add(layer.Id))
+                AddError("ARCH001", $"Duplicate layer id '{layer.Id}'.");
+
+            if (layer.Patterns.Length == 0 || layer.Patterns.All(string.IsNullOrWhiteSpace))
+                AddError("ARCH002", $"Layer '{layer.Id}' must declare at least one pattern.");
+        }
+
+        if (spec.Layers.Count == 0)
+            return diags;
+
+        var allowSet = new HashSet<(LayerId From, LayerId To)>();
+        foreach (var allow in spec.AllowRules)
+        {
+            if (!layerIds.Contains(allow.From))
+                AddError("ARCH003", $"Unknown source layer '{allow.From}' in allow rule '{allow.From} -> {allow.To}'.");
+            if (!layerIds.Contains(allow.To))
+                AddError("ARCH003", $"Unknown target layer '{allow.To}' in allow rule '{allow.From} -> {allow.To}'.");
+            allowSet.Add((allow.From, allow.To));
+        }
+
+        foreach (var forbid in spec.ForbidRules)
+        {
+            if (!layerIds.Contains(forbid.From))
+                AddError("ARCH003", $"Unknown source layer '{forbid.From}' in forbid rule '{forbid.From} -> {forbid.To}'.");
+            if (!layerIds.Contains(forbid.To))
+                AddError("ARCH003", $"Unknown target layer '{forbid.To}' in forbid rule '{forbid.From} -> {forbid.To}'.");
+
+            if (allowSet.Contains((forbid.From, forbid.To)))
+                AddError("ARCH004", $"Contradictory rule: '{forbid.From} -> {forbid.To}' is declared in both allow and forbid.");
+        }
+
+        foreach (var cycleLayer in spec.NoCycles)
+        {
+            if (!layerIds.Contains(cycleLayer))
+                AddError("ARCH005", $"Unknown layer '{cycleLayer}' in invariants.no_cycles.");
+        }
+
+        return diags;
     }
 }
