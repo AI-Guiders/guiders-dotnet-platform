@@ -66,42 +66,66 @@ static class Program
             return 1;
         }
 
-        IReadOnlyList<string> assemblyPaths =
-            !string.IsNullOrWhiteSpace(assembliesDir)
-                ? AssemblyDiscovery.DiscoverFromDirectory(assembliesDir)
-                : !string.IsNullOrWhiteSpace(rootDir)
-                    ? AssemblyDiscovery.DiscoverFromRepoRoot(rootDir, config)
-                    : throw new ArgumentException("Either --root <repoRoot> or --assemblies <dir> is required.");
-
-        IArchitectureEngine engine = engineName.Trim().ToLowerInvariant() switch
+        var normalizedEngine = engineName.Trim().ToLowerInvariant();
+        IArchitectureEngine[] engines = normalizedEngine switch
         {
-            "archunitnet" => new ArchUnitNetEngine(),
-            var other => throw new ArgumentException($"Unknown engine '{other}'. Supported: archunitnet."),
+            "archunitnet" => [new ArchUnitNetEngine()],
+            "roslyn" => [new RoslynEngine()],
+            "all" => [new ArchUnitNetEngine(), new RoslynEngine()],
+            var other => throw new ArgumentException($"Unknown engine '{other}'. Supported: archunitnet | roslyn | all."),
         };
 
-        var report = engine.Verify(spec, new ArchitectureEngineOptions(assemblyPaths, config));
-        Console.WriteLine($"Engine={report.EngineName} Assemblies={report.LoadedAssemblyCount} Types={report.LoadedTypeCount}");
-
-        foreach (var res in report.Results)
+        IReadOnlyList<string> assemblyPaths = [];
+        if (engines.Any(e => e is ArchUnitNetEngine))
         {
-            Console.WriteLine($"  {res.Summary}");
-            if (!res.Passed && !res.Skipped)
+            assemblyPaths =
+                !string.IsNullOrWhiteSpace(assembliesDir)
+                    ? AssemblyDiscovery.DiscoverFromDirectory(assembliesDir)
+                    : !string.IsNullOrWhiteSpace(rootDir)
+                        ? AssemblyDiscovery.DiscoverFromRepoRoot(rootDir, config)
+                        : throw new ArgumentException("Either --root <repoRoot> or --assemblies <dir> is required.");
+        }
+        else if (string.IsNullOrWhiteSpace(rootDir))
+        {
+            throw new ArgumentException("--root <repoRoot> is required for roslyn engine.");
+        }
+
+        var options = new ArchitectureEngineOptions(assemblyPaths, config, RepoRoot: rootDir);
+        var reports = new List<EngineReport>(engines.Length);
+
+        foreach (var engine in engines)
+        {
+            var report = engine.Verify(spec, options);
+            reports.Add(report);
+            Console.WriteLine($"Engine={report.EngineName} Assemblies={report.LoadedAssemblyCount} Types={report.LoadedTypeCount}");
+
+            foreach (var res in report.Results)
             {
-                if (!string.IsNullOrWhiteSpace(res.DocComment))
-                    Console.Error.WriteLine($"    note: {res.DocComment}");
-                foreach (var v in res.Violations)
-                    Console.Error.WriteLine($"    - {v}");
+                Console.WriteLine($"  {res.Summary}");
+                if (!res.Passed && !res.Skipped)
+                {
+                    if (!string.IsNullOrWhiteSpace(res.DocComment))
+                        Console.Error.WriteLine($"    note: {res.DocComment}");
+                    foreach (var v in res.Violations)
+                        Console.Error.WriteLine($"    - {v}");
+                }
             }
         }
 
         if (!string.IsNullOrWhiteSpace(emitFmt))
         {
             var fmt = ParseDiagramFormat(emitFmt);
-            var rendered = DiagramRenderEngine.Render(spec, fmt, report);
+            var combinedResults = reports.SelectMany(r => r.Results).ToArray();
+            var combined = new EngineReport(
+                string.Join("+", reports.Select(r => r.EngineName)),
+                reports.Sum(r => r.LoadedAssemblyCount),
+                reports.Sum(r => r.LoadedTypeCount),
+                combinedResults);
+            var rendered = DiagramRenderEngine.Render(spec, fmt, combined);
             WriteOrPrint(rendered, outPath);
         }
 
-        return report.Passed ? 0 : 1;
+        return reports.All(r => r.Passed) ? 0 : 1;
     }
 
     private static int RenderGraph(string[] args)
@@ -173,7 +197,7 @@ static class Program
     {
         Console.WriteLine("architecture-oracle — Declarative .arch verification and diagram oracle (GUIDERS-ADR-0070)");
         Console.WriteLine("  check  --spec <file.arch> [--lang <architecture.lang>]");
-        Console.WriteLine("  verify --spec <file.arch> (--root <repoRoot> | --assemblies <dir>) [--engine archunitnet] [--emit dot|mermaid|plantuml] [--out <file>]");
+        Console.WriteLine("  verify --spec <file.arch> (--root <repoRoot> | --assemblies <dir>) [--engine archunitnet|roslyn|all] [--emit dot|mermaid|plantuml] [--out <file>]");
         Console.WriteLine("  graph  --spec <file.arch> --fmt dot|mermaid|plantuml [--out <file>]");
     }
 }

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted · In progress (spec & `Language.Parse` wiring on `feat/archanalyze`; `ArchitectureOracle` & engines next) |
+| **Status** | Accepted · Implemented on `feat/archanalyze` (`tools/ArchitectureOracle`: `archunitnet` + `roslyn` + `dot`/`mermaid`/`plantuml`) |
 | **Date** | 2026-12-10 |
 | **Tags** | #guiders #architecture #dsl #living-spec #archunitnet #roslyn #sourcegen #oracle |
 | **Related** | [GUIDERS-ADR-0001](./GUIDERS-ADR-0001-platform-boundary.md) · [GUIDERS-ADR-0006](./GUIDERS-ADR-0006-confederation-charter.md) · [GUIDERS-ADR-0068](./GUIDERS-ADR-0068-everything-as-code-gdl-rails.md) · [GUIDERS-FSHARP-ADR-0012](https://github.com/AI-Guiders/guiders-fsharp/blob/develop/docs/adr/GUIDERS-FSHARP-ADR-0012-parametric-language-spine-from-dashspec.md) |
@@ -45,4 +45,5 @@
 
 - **Единый источник истины:** схема архитектуры, документация (`///`) и исполняемые барьеры в CI/IDE питаются из одного `.arch`-артефакта.
 - **Ускорение разработки следующих доменов:** та же схема (`*.lang` + `Language.Parse` → `WiringGraph` / `Construct` → сменный `engine`) переиспользуется для поведенческих сценариев (`behaviour`), протоколов (`interactions`) и проверок зависимостей (`legal`), не плодя новые парсеры.
-- **Следующий шаг (`feat/archanalyze`):** собрать CLI `tools/ArchitectureOracle` с первым движком `archunitnet` поверх `platform.arch` и подключить прямой `roslyn` API и сменный `render` (`graphviz`/`mermaid`/`plantuml`) следующими итерациями.
+- **Реализованный срез (`feat/archanalyze`):** `tools/ArchitectureOracle` (`architecture-oracle` CLI + `ArchitectureOracleTests`) поддерживает `check`, `verify --engine archunitnet|roslyn|all` и `graph --fmt dot|mermaid|plantuml` поверх `specs/architecture.lang` и `specs/platform.arch`.
+- **Следующий шаг:** при необходимости включить `architecture-oracle verify` в `.github/workflows/ci.yml` и переиспользовать ту же схему для доменов `legal` (`licensing`) / `behaviour`.

@@ -12,7 +12,10 @@ namespace AIGuiders.Platform.Tools.ArchitectureOracle;
 
 public sealed record ArchitectureEngineOptions(
     IReadOnlyList<string> AssemblyPaths,
-    string? Configuration = null);
+    string? Configuration = null,
+    string? RepoRoot = null,
+    IReadOnlyList<string>? ProjectPaths = null,
+    IReadOnlyList<RoslynSourceProject>? InlineProjects = null);
 
 public sealed record ArchCheckResult(
     string RuleId,
@@ -368,7 +371,7 @@ public sealed class ArchUnitNetEngine : IArchitectureEngine
         }
     }
 
-    private static List<string> FindCycles(Dictionary<string, HashSet<string>> graph)
+    internal static List<string> FindCycles(Dictionary<string, HashSet<string>> graph)
     {
         var state = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase); // 0=unvisited, 1=visiting, 2=done
         var stack = new List<string>();
@@ -444,7 +447,7 @@ public sealed class ArchUnitNetEngine : IArchitectureEngine
         return false;
     }
 
-    private static bool MatchesNamespaceOrGlob(string pattern, string target)
+    internal static bool MatchesNamespaceOrGlob(string pattern, string target)
     {
         if (pattern.Contains('*') || pattern.Contains('?'))
             return MatchesGlob(pattern, target);
@@ -453,7 +456,7 @@ public sealed class ArchUnitNetEngine : IArchitectureEngine
             || target.StartsWith(pattern + ".", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool MatchesGlob(string pattern, string value) =>
+    internal static bool MatchesGlob(string pattern, string value) =>
         FileSystemName.MatchesSimpleExpression(pattern.AsSpan(), value.AsSpan(), ignoreCase: true);
 
     private static string ShortAssemblyName(string? assemblyFullName)
