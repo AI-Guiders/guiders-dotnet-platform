@@ -8,7 +8,7 @@ namespace AIGuiders.Platform.Execution.Architecture;
 public enum ActualEdgeStatus
 {
     Allowed,
-    Forbidden,
+    Denied,
     Undeclared,
 }
 
@@ -56,8 +56,8 @@ public sealed record ArchitectureEngineOptions(
     string? RepoRoot = null,
     IReadOnlyList<string>? ProjectPaths = null,
     string? SolutionPath = null,
-    (LayerId From, LayerId To)? FocusEdge = null,
-    bool AllAnchors = false);
+    int MaxWitnessesPerProject = 2,
+    int MaxWitnessesPerEdge = 25);
 
 public sealed record ArchCheckResult(
     string RuleId,
@@ -79,21 +79,11 @@ public sealed record EngineReport(
     public int FailedCount => Results.Count(r => !r.Passed && !r.Skipped);
 }
 
-public sealed record ActualLayerEdge(
-    LayerId From,
-    LayerId To,
-    ActualEdgeStatus Status,
-    IReadOnlyList<string> Projects)
-{
-    public int ProjectCount => Projects.Count;
-}
-
 public interface IArchitectureEngine
 {
     string Name { get; }
     bool RequiresCompiledAssemblies => false;
-    EngineReport Verify(ArchitectureSpec spec, ArchitectureEngineOptions options);
-    IReadOnlyList<ActualLayerEdge> DiscoverActualEdges(ArchitectureSpec spec, ArchitectureEngineOptions options);
+    ObservedArchitecture Observe(IReadOnlyList<LayerDef> layers, ArchitectureEngineOptions options);
 }
 
 public sealed record SceneNode(
@@ -254,109 +244,41 @@ public static class ArchitectureKernel
             request.Configuration,
             RepoRoot: request.RepoRoot,
             SolutionPath: request.SolutionPath,
-            FocusEdge: request.FocusEdge,
-            AllAnchors: request.AllAnchors);
+            MaxWitnessesPerProject: request.AllAnchors || request.FocusEdge is not null ? int.MaxValue : 2,
+            MaxWitnessesPerEdge: request.AllAnchors || request.FocusEdge is not null ? int.MaxValue : 25);
 
     public static IReadOnlyList<EngineReport> Verify(
         ArchitectureSpec spec,
         ArchitectureEngineRegistry registry,
         ArchitectureKernelRequest request)
     {
+        var policy = new ArchitecturePolicy(spec);
         var engines = registry.Resolve(request.Engines);
         var options = BuildEngineOptions(request);
 
         var reports = new List<EngineReport>(engines.Count);
         foreach (var engine in engines)
-            reports.Add(engine.Verify(spec, options));
+        {
+            var observed = engine.Observe(spec.Layers, options);
+            reports.Add(policy.Evaluate(observed, request.FocusEdge));
+        }
         return reports;
     }
 
-    public static ArchitectureScene BuildDeclaredScene(ArchitectureSpec spec, IReadOnlyList<EngineReport>? reports = null)
-    {
-        var failed = new HashSet<(LayerId From, LayerId To)>();
-        if (reports is not null)
-        {
-            foreach (var report in reports)
-            {
-                foreach (var r in report.Results)
-                {
-                    if (!r.Passed && r.From is { } from && r.To is { } to)
-                        failed.Add((from, to));
-                }
-            }
-        }
-
-        var nodes = spec.Layers
-            .Select(l => new SceneNode(l.Id, l.Kind, GroupForLayer(l.Kind)))
-            .ToArray();
-
-        var edges = new List<SceneEdge>(spec.AllowRules.Count + failed.Count);
-        foreach (var allow in spec.AllowRules)
-            edges.Add(new SceneEdge(allow.From, allow.To, ActualEdgeStatus.Allowed, []));
-
-        foreach (var forbid in spec.ForbidRules)
-        {
-            if (failed.Contains((forbid.From, forbid.To)))
-                edges.Add(new SceneEdge(forbid.From, forbid.To, ActualEdgeStatus.Forbidden, []));
-        }
-
-        return new ArchitectureScene(spec.Name, IsActual: false, DarkCockpit: false, nodes, edges);
-    }
+    public static ArchitectureScene BuildDeclaredScene(ArchitectureSpec spec, IReadOnlyList<EngineReport>? reports = null) =>
+        new ArchitecturePolicy(spec).BuildDeclaredScene(reports);
 
     public static ArchitectureScene BuildActualScene(
         ArchitectureSpec spec,
         ArchitectureEngineRegistry registry,
         ArchitectureKernelRequest request)
     {
+        var policy = new ArchitecturePolicy(spec);
         var engines = registry.Resolve(request.Engines);
         var primary = engines[0];
         var options = BuildEngineOptions(request);
-        var actualEdges = primary.DiscoverActualEdges(spec, options);
+        var observed = primary.Observe(spec.Layers, options);
 
-        return BuildActualSceneFromEdges(spec, actualEdges, includeAllowed: request.IncludeAllowed);
+        return policy.BuildActualScene(observed, includeAllowed: request.IncludeAllowed);
     }
-
-    public static ArchitectureScene BuildActualSceneFromEdges(
-        ArchitectureSpec spec,
-        IReadOnlyList<ActualLayerEdge> actualEdges,
-        bool includeAllowed = false)
-    {
-        var visible = includeAllowed
-            ? actualEdges
-            : actualEdges.Where(e => e.Status != ActualEdgeStatus.Allowed).ToArray();
-
-        IReadOnlyList<LayerDef> visibleLayers;
-        if (includeAllowed)
-        {
-            visibleLayers = spec.Layers;
-        }
-        else
-        {
-            var activeIds = new HashSet<LayerId>();
-            foreach (var e in visible)
-            {
-                activeIds.Add(e.From);
-                activeIds.Add(e.To);
-            }
-            visibleLayers = spec.Layers.Where(l => activeIds.Contains(l.Id)).ToArray();
-        }
-
-        var nodes = visibleLayers
-            .Select(l => new SceneNode(l.Id, l.Kind, GroupForLayer(l.Kind)))
-            .ToArray();
-
-        var edges = visible
-            .Select(e => new SceneEdge(e.From, e.To, e.Status, e.Projects))
-            .ToArray();
-
-        return new ArchitectureScene(
-            spec.Name,
-            IsActual: true,
-            DarkCockpit: !includeAllowed,
-            nodes,
-            edges);
-    }
-
-    private static SceneGroup GroupForLayer(LayerKind kind) =>
-        kind is LayerKind.External or LayerKind.Api ? SceneGroup.Boundaries : SceneGroup.Platform;
 }

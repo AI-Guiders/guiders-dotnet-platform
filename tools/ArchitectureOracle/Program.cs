@@ -49,7 +49,7 @@ static class Program
             return 1;
 
         Console.WriteLine(
-            $"OK {spec.Name} ({spec.Layers.Count} layers, {spec.AllowRules.Count} allow, {spec.ForbidRules.Count} forbid, strict={spec.StrictAllow})");
+            $"OK {spec.Name} ({spec.Layers.Count} layers, {spec.AllowRules.Count} allow, {spec.DenyRules.Count} deny, default={spec.DefaultPolicy.ToString().ToLowerInvariant()})");
         return 0;
     }
 

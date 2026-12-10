@@ -42,7 +42,13 @@ public sealed record LayerDef(LayerId Id, LayerKind Kind, string[] Patterns);
 public enum ArchEdgeKind
 {
     Allow,
-    Forbid,
+    Deny,
+}
+
+public enum DefaultLayerPolicy
+{
+    Allow,
+    Deny,
 }
 
 public sealed record ArchEdgeRule(LayerId From, LayerId To, ArchEdgeKind Kind, string? DocComment);
@@ -52,8 +58,8 @@ public sealed record ArchitectureSpec(
     string? Namespace,
     IReadOnlyList<LayerDef> Layers,
     IReadOnlyList<ArchEdgeRule> AllowRules,
-    IReadOnlyList<ArchEdgeRule> ForbidRules,
-    bool StrictAllow,
+    IReadOnlyList<ArchEdgeRule> DenyRules,
+    DefaultLayerPolicy DefaultPolicy,
     IReadOnlyList<LayerId> NoCycles,
     IReadOnlyList<CompiledUnitDiagnostic> Diagnostics)
 {
@@ -131,8 +137,8 @@ public static class ArchitectureSpecLoader
 
         var layers = new List<LayerDef>();
         var allowDocs = new Dictionary<(LayerId From, LayerId To), string>();
-        var forbidDocs = new Dictionary<(LayerId From, LayerId To), string>();
-        var strictAllow = false;
+        var denyDocs = new Dictionary<(LayerId From, LayerId To), string>();
+        var defaultPolicy = DefaultLayerPolicy.Allow;
         var noCycles = new List<LayerId>();
         string? ns = null;
         var name = fallbackName;
@@ -175,8 +181,8 @@ public static class ArchitectureSpecLoader
                             break;
 
                         case "allow":
-                        case "forbid":
-                            var targetDocs = kw == "allow" ? allowDocs : forbidDocs;
+                        case "deny":
+                            var targetDocs = kw == "allow" ? allowDocs : denyDocs;
                             docsByNodeId.TryGetValue(blk.Id, out var blockDoc);
                             CollectEdgeDocs(blk.Members, blockDoc, docsByNodeId, targetDocs);
                             break;
@@ -186,11 +192,22 @@ public static class ArchitectureSpecLoader
                             foreach (var prop in invView.Properties)
                             {
                                 var key = prop.Key.Trim().ToLowerInvariant();
-                                if (key == "strict_allow")
+                                if (key == "default")
                                 {
-                                    var b = Construct.tryParseBool(FSharpOption<string>.Some(prop.ValueText));
-                                    if (b is not null && FSharpOption<bool>.get_IsSome(b))
-                                        strictAllow = b.Value;
+                                    var rawPolicy = PipeTable.unquote(prop.ValueText).Trim().ToLowerInvariant();
+                                    if (rawPolicy == "deny")
+                                        defaultPolicy = DefaultLayerPolicy.Deny;
+                                    else if (rawPolicy == "allow")
+                                        defaultPolicy = DefaultLayerPolicy.Allow;
+                                    else
+                                    {
+                                        var diag = new LanguageDiagnostic(
+                                            new SourceSpan(0, 0, 0, 0),
+                                            $"Invalid invariants.default '{prop.ValueText}'. Expected 'allow' or 'deny'.",
+                                            LanguageDiagnosticSeverity.Error,
+                                            FSharpOption<string>.Some("ARCH006"));
+                                        diagnostics.Add(new CompiledUnitDiagnostic(unit.Path, diag));
+                                    }
                                 }
                                 else if (key == "no_cycles")
                                 {
@@ -213,7 +230,7 @@ public static class ArchitectureSpecLoader
         }
 
         var allowRules = new List<ArchEdgeRule>();
-        var forbidRules = new List<ArchEdgeRule>();
+        var denyRules = new List<ArchEdgeRule>();
 
         foreach (var edge in result.WiringGraph.Edges)
         {
@@ -229,10 +246,10 @@ public static class ArchitectureSpecLoader
                 allowDocs.TryGetValue((from, to), out var doc);
                 allowRules.Add(new ArchEdgeRule(from, to, ArchEdgeKind.Allow, doc));
             }
-            else if (string.Equals(scopeName, "forbid", StringComparison.OrdinalIgnoreCase))
+            else if (string.Equals(scopeName, "deny", StringComparison.OrdinalIgnoreCase))
             {
-                forbidDocs.TryGetValue((from, to), out var doc);
-                forbidRules.Add(new ArchEdgeRule(from, to, ArchEdgeKind.Forbid, doc));
+                denyDocs.TryGetValue((from, to), out var doc);
+                denyRules.Add(new ArchEdgeRule(from, to, ArchEdgeKind.Deny, doc));
             }
         }
 
@@ -241,8 +258,8 @@ public static class ArchitectureSpecLoader
             ns,
             layers,
             allowRules,
-            forbidRules,
-            strictAllow,
+            denyRules,
+            defaultPolicy,
             noCycles,
             diagnostics);
 
@@ -369,15 +386,15 @@ public static class ArchitectureInvariantLaws
             allowSet.Add((allow.From, allow.To));
         }
 
-        foreach (var forbid in spec.ForbidRules)
+        foreach (var deny in spec.DenyRules)
         {
-            if (!layerIds.Contains(forbid.From))
-                AddError("ARCH003", $"Unknown source layer '{forbid.From}' in forbid rule '{forbid.From} -> {forbid.To}'.");
-            if (!layerIds.Contains(forbid.To))
-                AddError("ARCH003", $"Unknown target layer '{forbid.To}' in forbid rule '{forbid.From} -> {forbid.To}'.");
+            if (!layerIds.Contains(deny.From))
+                AddError("ARCH003", $"Unknown source layer '{deny.From}' in deny rule '{deny.From} -> {deny.To}'.");
+            if (!layerIds.Contains(deny.To))
+                AddError("ARCH003", $"Unknown target layer '{deny.To}' in deny rule '{deny.From} -> {deny.To}'.");
 
-            if (allowSet.Contains((forbid.From, forbid.To)))
-                AddError("ARCH004", $"Contradictory rule: '{forbid.From} -> {forbid.To}' is declared in both allow and forbid.");
+            if (allowSet.Contains((deny.From, deny.To)))
+                AddError("ARCH004", $"Contradictory rule: '{deny.From} -> {deny.To}' is declared in both allow and deny.");
         }
 
         foreach (var cycleLayer in spec.NoCycles)

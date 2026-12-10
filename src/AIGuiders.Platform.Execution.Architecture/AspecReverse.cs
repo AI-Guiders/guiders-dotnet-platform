@@ -162,7 +162,7 @@ public static class AspecReversePlanner
         {
             var cycleList = string.Join(", ", allLayerIds.Select(l => l.Value).Distinct(StringComparer.OrdinalIgnoreCase));
             topoSb.AppendLine("invariants");
-            topoSb.AppendLine("    strict_allow = false");
+            topoSb.AppendLine("    default = allow");
             topoSb.AppendLine($"    no_cycles = [{cycleList}]");
             topoSb.AppendLine("end invariants");
             topoSb.AppendLine();

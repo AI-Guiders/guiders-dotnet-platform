@@ -69,8 +69,8 @@ public sealed class MermaidElkRenderer : IArchitectureSceneRenderer
                         sb.AppendLine($"  linkStyle {i} stroke:#2e7d32,stroke-width:2px;");
                     break;
 
-                case ActualEdgeStatus.Forbidden:
-                    var vLabel = string.IsNullOrEmpty(countLabel) ? "VIOLATION" : $"VIOLATION ({countLabel})";
+                case ActualEdgeStatus.Denied:
+                    var vLabel = string.IsNullOrEmpty(countLabel) ? "DENIED" : $"DENIED ({countLabel})";
                     sb.AppendLine($"  {from} -. \"{vLabel}\" .-> {to}");
                     sb.AppendLine($"  linkStyle {i} stroke:#c62828,stroke-width:3px;");
                     break;
@@ -146,7 +146,7 @@ public sealed class MermaidArchitectureBetaRenderer : IArchitectureSceneRenderer
         var incomingEdges = new Dictionary<LayerId, List<SceneEdge>>();
         foreach (var e in scene.Edges)
         {
-            if (e.Status == ActualEdgeStatus.Forbidden)
+            if (e.Status == ActualEdgeStatus.Denied)
                 incomingViolations[e.To] = incomingViolations.TryGetValue(e.To, out var v) ? v + e.ProjectCount : e.ProjectCount;
 
             if (!incomingEdges.TryGetValue(e.To, out var list))

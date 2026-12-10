@@ -7,11 +7,11 @@ layers
         kind = assembly
     end with
 
-    | id                   | pattern                                                      |
-    | arch_core            | AIGuiders.Platform.Execution.Architecture                    |
-    | arch_render          | AIGuiders.Platform.Execution.Architecture.Render             |
-    | arch_engine_archunit | AIGuiders.Platform.Execution.Architecture.Engines.ArchUnitNet|
-    | arch_engine_roslyn   | AIGuiders.Platform.Execution.Architecture.Engines.Roslyn     |
+    | id                   | pattern                                                       |
+    | arch_core            | AIGuiders.Platform.Execution.Architecture                     |
+    | arch_render          | AIGuiders.Platform.Execution.Architecture.Render              |
+    | arch_engine_archunit | AIGuiders.Platform.Execution.Architecture.Engines.ArchUnitNet |
+    | arch_engine_roslyn   | AIGuiders.Platform.Execution.Architecture.Engines.Roslyn      |
 
     | id        | kind     | pattern                                                         |
     | ui_extern | external | Microsoft.AspNetCore.Components.*, Avalonia.*, System.Windows.* |
@@ -25,22 +25,15 @@ allow
     arch_engine_roslyn -> arch_core
 end allow
 
-/// Ядро не знает о движках и рендере; рендер чист от дискового IO; движки изолированы друг от друга
-forbid
-    arch_core -> arch_render
-    arch_core -> arch_engine_archunit
-    arch_core -> arch_engine_roslyn
+/// Явные внешние барьеры (остальные внутренние рёбра закрыты политикой default = deny)
+deny
     arch_core -> ui_extern
-    arch_render -> arch_engine_archunit
-    arch_render -> arch_engine_roslyn
     arch_render -> fs_io
     arch_render -> ui_extern
-    arch_engine_archunit -> arch_engine_roslyn
-    arch_engine_roslyn -> arch_engine_archunit
-end forbid
+end deny
 
 invariants
-    strict_allow = true
+    default = deny
     no_cycles = [arch_core, arch_render, arch_engine_archunit, arch_engine_roslyn]
 end invariants
 

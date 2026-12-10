@@ -8,7 +8,7 @@ extensions
 end extensions
 
 keywords
-    control = [strict, allow, forbid, no_cycles, forbid_api]
+    control = [allow, deny, default, no_cycles]
 end keywords
 
 units
@@ -34,7 +34,7 @@ blocks
     | keyword    |
     | layers     |
     | allow      |
-    | forbid     |
+    | deny       |
     | invariants |
     | with       |
 end blocks
@@ -43,13 +43,13 @@ operators
     | id         | syntax | composition     | kind      | scopes               |
     | dot        | .      | Atom(Dot)       | atom      | *                    |
     | eq         | =      | Atom(Eq)        | atom      | *                    |
-    | flow_arrow | ->     | Minus + Greater | composite | architecture, allow, forbid |
+    | flow_arrow | ->     | Minus + Greater | composite | architecture, system, allow, deny |
     | brackets   | [ … ]  | Circumfix([, ]) | circumfix | *                    |
 end operators
 
 subgrammars
     | id               | kind      | operators         | scopes                    | ast_node            |
-    | flow_grammar     | graph     | ->, .             | architecture, allow, forbid | FlowLinkDeclaration |
+    | flow_grammar     | graph     | ->, .             | architecture, system, allow, deny | FlowLinkDeclaration |
     | property_grammar | value     | =, ., [ … ]       | *                         | PropertyAssignment  |
     | table_grammar    | construct | \|                | *                         | TableRowDeclaration |
 end subgrammars

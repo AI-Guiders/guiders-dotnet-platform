@@ -30,23 +30,33 @@ public sealed class ArchitectureOracleTests
         return ArchitectureSpecLoader.FromCompilation(res, "inline");
     }
 
+    private static EngineReport VerifyWith(IArchitectureEngine engine, ArchitectureSpec spec, ArchitectureEngineOptions options) =>
+        new ArchitecturePolicy(spec).Evaluate(engine.Observe(spec.Layers, options));
+
+    private static EngineReport VerifyRoslynInline(
+        ArchitectureSpec spec,
+        IReadOnlyList<RoslynSourceProject> inlineProjects) =>
+        new ArchitecturePolicy(spec).Evaluate(
+            new RoslynEngine().Observe(spec.Layers, new ArchitectureEngineOptions([]), inlineProjects));
+
     [Fact]
-    public void Platform_arch_spec_compiles_and_passes_against_real_platform_assemblies()
+    public void Platform_aspec_compiles_and_passes_against_real_platform_assemblies()
     {
-        var specPath = Path.Combine(RepoRoot, "tools", "ArchitectureOracle", "specs", "platform.arch");
+        var specPath = Path.Combine(RepoRoot, "tools", "ArchitectureOracle", "specs", "platform.as");
         var spec = ArchitectureSpecLoader.LoadFile(specPath);
 
         Assert.False(spec.HasErrors);
         Assert.Equal("platform_layers", spec.Name);
-        Assert.True(spec.Layers.Count >= 6);
+        Assert.True(spec.Layers.Count >= 7);
         Assert.NotEmpty(spec.AllowRules);
-        Assert.NotEmpty(spec.ForbidRules);
+        Assert.NotEmpty(spec.DenyRules);
+        Assert.Equal(DefaultLayerPolicy.Allow, spec.DefaultPolicy);
 
         var config = DetectCurrentBuildConfiguration();
         var assemblies = AssemblyDiscovery.DiscoverFromRepoRoot(RepoRoot, config);
         Assert.NotEmpty(assemblies);
 
-        var report = new ArchUnitNetEngine().Verify(spec, new ArchitectureEngineOptions(assemblies, config));
+        var report = VerifyWith(new ArchUnitNetEngine(), spec, new ArchitectureEngineOptions(assemblies, config));
         Assert.True(report.Passed, string.Join(Environment.NewLine, report.Results.Where(r => !r.Passed).SelectMany(r => r.Violations)));
         Assert.True(report.LoadedAssemblyCount > 10);
         Assert.True(report.LoadedTypeCount > 100);
@@ -60,7 +70,7 @@ public sealed class ArchitectureOracleTests
     }
 
     [Fact]
-    public void Forbid_rule_and_diagram_renderer_report_real_dependency_violation()
+    public void Deny_rule_and_diagram_renderer_report_real_dependency_violation()
     {
         const string violatingSpec = """
             module architecture test_violation
@@ -76,10 +86,10 @@ public sealed class ArchitectureOracleTests
                 modeling -> execution
             end allow
 
-            /// Execution depends on Modeling in reality, so forbidding it must fail
-            forbid
+            /// Execution depends on Modeling in reality, so denying it must fail
+            deny
                 execution -> modeling
-            end forbid
+            end deny
 
             end architecture
             """;
@@ -88,7 +98,7 @@ public sealed class ArchitectureOracleTests
         Assert.False(spec.HasErrors);
 
         var assemblies = AssemblyDiscovery.DiscoverFromDirectory(AppContext.BaseDirectory);
-        var report = new ArchUnitNetEngine().Verify(spec, new ArchitectureEngineOptions(assemblies));
+        var report = VerifyWith(new ArchUnitNetEngine(), spec, new ArchitectureEngineOptions(assemblies));
 
         Assert.False(report.Passed);
         Assert.Contains(report.Results, r => !r.Passed && r.From == new LayerId("execution") && r.To == new LayerId("modeling") && r.Violations.Count > 0);
@@ -98,16 +108,16 @@ public sealed class ArchitectureOracleTests
         var abeta = ArchitectureRenderPipeline.Render(scene, "abeta").Text;
 
         Assert.Contains("layout: elk", elk);
-        Assert.Contains("VIOLATION", elk);
+        Assert.Contains("DENIED", elk);
         Assert.Contains("architecture-beta", abeta);
         Assert.Contains("service execution", abeta);
     }
 
     [Fact]
-    public void Strict_allow_catches_undeclared_dependency_between_layers()
+    public void Default_deny_catches_undeclared_dependency_between_layers()
     {
         const string strictSpec = """
-            module architecture test_strict
+            module architecture test_default_deny
             namespace Test.Arch
 
             layers
@@ -117,7 +127,7 @@ public sealed class ArchitectureOracleTests
             end layers
 
             invariants
-                strict_allow = true
+                default = deny
             end invariants
 
             end architecture
@@ -125,13 +135,13 @@ public sealed class ArchitectureOracleTests
 
         var spec = LoadInlineSpec(strictSpec);
         Assert.False(spec.HasErrors);
-        Assert.True(spec.StrictAllow);
+        Assert.Equal(DefaultLayerPolicy.Deny, spec.DefaultPolicy);
 
         var assemblies = AssemblyDiscovery.DiscoverFromDirectory(AppContext.BaseDirectory);
-        var report = new ArchUnitNetEngine().Verify(spec, new ArchitectureEngineOptions(assemblies));
+        var report = VerifyWith(new ArchUnitNetEngine(), spec, new ArchitectureEngineOptions(assemblies));
 
         Assert.False(report.Passed);
-        Assert.Contains(report.Results, r => !r.Passed && r.RuleId.StartsWith("strict_allow", StringComparison.Ordinal));
+        Assert.Contains(report.Results, r => !r.Passed && r.RuleId.StartsWith("default_deny", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -148,14 +158,15 @@ public sealed class ArchitectureOracleTests
     }
 
     [Fact]
-    public void Roslyn_engine_verifies_platform_arch_against_real_csharp_projects()
+    public void Roslyn_engine_verifies_platform_aspec_against_real_csharp_projects()
     {
-        var specPath = Path.Combine(RepoRoot, "tools", "ArchitectureOracle", "specs", "platform.arch");
+        var specPath = Path.Combine(RepoRoot, "tools", "ArchitectureOracle", "specs", "platform.as");
         var spec = ArchitectureSpecLoader.LoadFile(specPath);
         Assert.False(spec.HasErrors);
 
         var config = DetectCurrentBuildConfiguration();
-        var report = new RoslynEngine().Verify(
+        var report = VerifyWith(
+            new RoslynEngine(),
             spec,
             new ArchitectureEngineOptions([], config, RepoRoot: RepoRoot));
 
@@ -178,10 +189,10 @@ public sealed class ArchitectureOracleTests
                 | fs_io     | api      | System.IO.File       |
             end layers
 
-            forbid
+            deny
                 modeling -> execution
                 modeling -> fs_io
-            end forbid
+            end deny
 
             end architecture
             """;
@@ -229,14 +240,11 @@ public sealed class ArchitectureOracleTests
             ],
             MetadataReferencePaths: []);
 
-        var report = new RoslynEngine().Verify(
-            spec,
-            new ArchitectureEngineOptions([]),
-            [execProject, modelingCleanUsing]);
+        var report = VerifyRoslynInline(spec, [execProject, modelingCleanUsing]);
 
         Assert.False(report.Passed);
 
-        var fsRule = Assert.Single(report.Results, r => r.RuleId == "forbid modeling -> fs_io");
+        var fsRule = Assert.Single(report.Results, r => r.RuleId == "deny modeling -> fs_io");
         Assert.False(fsRule.Passed);
         var fsWitness = Assert.Single(fsRule.Violations, v => v.TargetSymbol.Contains("System.IO.File", StringComparison.Ordinal) && v.CodeEditAnchor is not null);
         // `using System.IO;` alone must not trigger the Api rule.
@@ -265,27 +273,27 @@ public sealed class ArchitectureOracleTests
         Assert.True(wireResolved, $"Failed to resolve wire '{anchorText}': {wireDetail}");
         Assert.Equal(6, wireRange.LineStart);
 
-        var layerRule = Assert.Single(report.Results, r => r.RuleId == "forbid modeling -> execution");
+        var layerRule = Assert.Single(report.Results, r => r.RuleId == "deny modeling -> execution");
         Assert.False(layerRule.Passed);
         Assert.Contains(layerRule.Violations, v => v.FormatAnchor().Contains("Member:Bad", StringComparison.Ordinal));
 
         // Dark Cockpit render must hide Allowed edges when includeAllowed=false and emit ELK + A-beta cleanly.
-        var actualEdges = new RoslynEngine().DiscoverActualEdges(
-            spec,
+        var observed = new RoslynEngine().Observe(
+            spec.Layers,
             new ArchitectureEngineOptions([]),
             [execProject, modelingCleanUsing]);
-        var darkScene = ArchitectureKernel.BuildActualSceneFromEdges(spec, actualEdges, includeAllowed: false);
+        var darkScene = new ArchitecturePolicy(spec).BuildActualScene(observed, includeAllowed: false);
         var darkElk = ArchitectureRenderPipeline.Render(darkScene, "elk").Text;
         var darkAbeta = ArchitectureRenderPipeline.Render(darkScene, "abeta").Text;
         Assert.Contains("layout: elk", darkElk);
-        Assert.Contains("VIOLATION", darkElk);
+        Assert.Contains("DENIED", darkElk);
         Assert.Contains("1 proj", darkElk);
         Assert.Contains("architecture-beta", darkAbeta);
         Assert.Contains("service modeling", darkAbeta);
     }
 
     [Fact]
-    public void Roslyn_engine_detects_cross_project_cycles_and_strict_allow()
+    public void Roslyn_engine_detects_cross_project_cycles_and_default_deny()
     {
         const string specText = """
             module architecture roslyn_cycles
@@ -298,7 +306,7 @@ public sealed class ArchitectureOracleTests
             end layers
 
             invariants
-                strict_allow = true
+                default = deny
                 no_cycles = [alpha, beta]
             end invariants
 
@@ -326,14 +334,11 @@ public sealed class ArchitectureOracleTests
             [new RoslynSourceFile("B.cs", "namespace Beta.Core; public sealed class B {}")],
             []);
 
-        var report = new RoslynEngine().Verify(
-            spec,
-            new ArchitectureEngineOptions([]),
-            [projA, projB]);
+        var report = VerifyRoslynInline(spec, [projA, projB]);
 
         Assert.False(report.Passed);
         Assert.Contains(report.Results, r => !r.Passed && r.RuleId == "no_cycles" && r.Violations.Any(v => v.TargetSymbol.Contains("Alpha.Core", StringComparison.Ordinal)));
-        Assert.Contains(report.Results, r => !r.Passed && r.RuleId.StartsWith("strict_allow", StringComparison.Ordinal));
+        Assert.Contains(report.Results, r => !r.Passed && r.RuleId.StartsWith("default_deny", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -349,9 +354,9 @@ public sealed class ArchitectureOracleTests
                 | fs_io     | api      | System.IO.File, System.IO.Directory |
             end layers
 
-            forbid
+            deny
                 execution -> fs_io
-            end forbid
+            end deny
 
             end architecture
             """;
@@ -360,12 +365,13 @@ public sealed class ArchitectureOracleTests
         Assert.False(spec.HasErrors);
 
         var config = DetectCurrentBuildConfiguration();
-        var report = new RoslynEngine().Verify(
+        var report = VerifyWith(
+            new RoslynEngine(),
             spec,
             new ArchitectureEngineOptions([], config, RepoRoot: RepoRoot));
 
         Assert.False(report.Passed);
-        var fsRule = Assert.Single(report.Results, r => r.RuleId == "forbid execution -> fs_io");
+        var fsRule = Assert.Single(report.Results, r => r.RuleId == "deny execution -> fs_io");
         Assert.False(fsRule.Passed);
         Assert.Contains(fsRule.Violations, v => v.CodeEditAnchor is not null && v.FormatAnchor().Contains("[Kind:CodeEdit; File:", StringComparison.Ordinal));
     }
@@ -387,10 +393,10 @@ public sealed class ArchitectureOracleTests
                 a -> b
             end allow
 
-            forbid
+            deny
                 a -> b
                 a -> ghost
-            end forbid
+            end deny
 
             invariants
                 no_cycles = [a, missing_layer]
@@ -420,10 +426,10 @@ public sealed class ArchitectureOracleTests
 
         var edges = new[]
         {
-            new SceneEdge(new LayerId("n1"), new LayerId("hub"), ActualEdgeStatus.Forbidden, ["N1"]),
-            new SceneEdge(new LayerId("n2"), new LayerId("hub"), ActualEdgeStatus.Forbidden, ["N2"]),
-            new SceneEdge(new LayerId("n3"), new LayerId("hub"), ActualEdgeStatus.Forbidden, ["N3"]),
-            new SceneEdge(new LayerId("n4"), new LayerId("hub"), ActualEdgeStatus.Forbidden, ["N4"]),
+            new SceneEdge(new LayerId("n1"), new LayerId("hub"), ActualEdgeStatus.Denied, ["N1"]),
+            new SceneEdge(new LayerId("n2"), new LayerId("hub"), ActualEdgeStatus.Denied, ["N2"]),
+            new SceneEdge(new LayerId("n3"), new LayerId("hub"), ActualEdgeStatus.Denied, ["N3"]),
+            new SceneEdge(new LayerId("n4"), new LayerId("hub"), ActualEdgeStatus.Denied, ["N4"]),
         };
 
         var scene = new ArchitectureScene("bus_test", IsActual: true, DarkCockpit: true, nodes, edges);
@@ -445,17 +451,17 @@ public sealed class ArchitectureOracleTests
     [Fact]
     public void ArchitectureOracle_passes_its_own_self_spec_on_both_engines()
     {
-        var selfSpecPath = Path.Combine(RepoRoot, "tools", "ArchitectureOracle", "specs", "architecture-oracle.arch");
+        var selfSpecPath = Path.Combine(RepoRoot, "tools", "ArchitectureOracle", "specs", "architecture-oracle.as");
         var spec = ArchitectureSpecLoader.LoadFile(selfSpecPath);
         Assert.False(spec.HasErrors, string.Join(Environment.NewLine, spec.Diagnostics.Select(d => d.Diagnostic.Message)));
 
         var config = DetectCurrentBuildConfiguration();
         var assemblies = AssemblyDiscovery.DiscoverFromRepoRoot(RepoRoot, config);
 
-        var archReport = new ArchUnitNetEngine().Verify(spec, new ArchitectureEngineOptions(assemblies, config));
+        var archReport = VerifyWith(new ArchUnitNetEngine(), spec, new ArchitectureEngineOptions(assemblies, config));
         Assert.True(archReport.Passed, string.Join(Environment.NewLine, archReport.Results.Where(r => !r.Passed).SelectMany(r => r.Violations.Select(v => v.Format()))));
 
-        var roslynReport = new RoslynEngine().Verify(spec, new ArchitectureEngineOptions([], config, RepoRoot: RepoRoot));
+        var roslynReport = VerifyWith(new RoslynEngine(), spec, new ArchitectureEngineOptions([], config, RepoRoot: RepoRoot));
         Assert.True(roslynReport.Passed, string.Join(Environment.NewLine, roslynReport.Results.Where(r => !r.Passed).SelectMany(r => r.Violations.Select(v => v.Format()))));
     }
 
@@ -526,12 +532,12 @@ public sealed class ArchitectureOracleTests
                 execution -> core
             end allow
 
-            forbid
+            deny
                 core -> execution
-            end forbid
+            end deny
 
             invariants
-                strict_allow = true
+                default = deny
                 no_cycles = [core, execution]
             end invariants
 
@@ -550,7 +556,8 @@ public sealed class ArchitectureOracleTests
             Assert.Equal(2, summary.ProjectsCreated);
             Assert.Equal(1, summary.ReferencesAdded);
 
-            var report = new RoslynEngine().Verify(
+            var report = VerifyWith(
+                new RoslynEngine(),
                 spec,
                 new ArchitectureEngineOptions([], RepoRoot: tmpDir, SolutionPath: summary.SolutionPath));
 
@@ -562,5 +569,77 @@ public sealed class ArchitectureOracleTests
             if (Directory.Exists(tmpDir))
                 Directory.Delete(tmpDir, recursive: true);
         }
+    }
+
+    [Fact]
+    public void ArchitecturePolicy_evaluates_observed_graph_and_cycles_without_any_engine()
+    {
+        const string specText = """
+            module architecture pure_domain
+            namespace Pure.Domain
+
+            layers
+                | id   | kind     | pattern   |
+                | core | assembly | Pure.Core |
+                | app  | assembly | Pure.App  |
+            end layers
+
+            allow
+                app -> core
+            end allow
+
+            invariants
+                default = deny
+                no_cycles = [core, app]
+            end invariants
+
+            end architecture
+            """;
+
+        var spec = LoadInlineSpec(specText);
+        Assert.False(spec.HasErrors);
+
+        var coreId = new LayerId("core");
+        var appId = new LayerId("app");
+
+        var observed = new ObservedArchitecture(
+            EngineName: "synthetic",
+            LoadedAssemblyCount: 2,
+            LoadedTypeCount: 10,
+            LayerStats: new Dictionary<LayerId, ObservedLayerStats>
+            {
+                [coreId] = new(1, 5),
+                [appId] = new(1, 5),
+            },
+            Edges:
+            [
+                new ObservedLayerEdge(appId, coreId, ["Pure.App"], []),
+                new ObservedLayerEdge(coreId, appId, ["Pure.Core"], [new ViolationWitness("Pure.Core", "Pure.App.Service")]),
+            ],
+            ProjectGraph: new ObservedDependencyGraph(
+                new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["Pure.App"] = ["Pure.Core"],
+                    ["Pure.Core"] = ["Pure.App"],
+                },
+                new Dictionary<string, IReadOnlySet<LayerId>>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["Pure.App"] = new HashSet<LayerId> { appId },
+                    ["Pure.Core"] = new HashSet<LayerId> { coreId },
+                }),
+            Warnings: []);
+
+        var policy = new ArchitecturePolicy(spec);
+        var report = policy.Evaluate(observed);
+
+        Assert.False(report.Passed);
+        Assert.Contains(report.Results, r => !r.Passed && r.RuleId == "default_deny core -> app");
+        Assert.Contains(report.Results, r => !r.Passed && r.RuleId == "no_cycles");
+
+        var darkScene = policy.BuildActualScene(observed, includeAllowed: false);
+        var edge = Assert.Single(darkScene.Edges);
+        Assert.Equal(coreId, edge.From);
+        Assert.Equal(appId, edge.To);
+        Assert.Equal(ActualEdgeStatus.Denied, edge.Status);
     }
 }

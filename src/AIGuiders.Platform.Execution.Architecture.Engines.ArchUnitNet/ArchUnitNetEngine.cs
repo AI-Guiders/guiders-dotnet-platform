@@ -1,6 +1,6 @@
+using System.Numerics;
 using System.Reflection;
 using System.Runtime.Loader;
-using AIGuiders.Platform.Execution.Architecture;
 using ArchUnitNET.Domain;
 using ArchUnitNET.Loader;
 
@@ -76,100 +76,260 @@ public sealed class ArchUnitNetEngine : IArchitectureEngine
     public string Name => "archunitnet";
     public bool RequiresCompiledAssemblies => true;
 
-    public IReadOnlyList<ActualLayerEdge> DiscoverActualEdges(ArchitectureSpec spec, ArchitectureEngineOptions options)
-    {
-        if (options.AssemblyPaths.Count == 0)
-            return [];
-
-        var architecture = LoadArchitecture(options.AssemblyPaths, out _, out _);
-        var matrix = new LayerBitMatrix(spec);
-        var index = BuildInteractionIndex(matrix, architecture, collectSamples: false, options);
-
-        return index.BuildActualEdges(matrix);
-    }
-
-    public EngineReport Verify(ArchitectureSpec spec, ArchitectureEngineOptions options)
+    public ObservedArchitecture Observe(IReadOnlyList<LayerDef> layers, ArchitectureEngineOptions options)
     {
         if (options.AssemblyPaths.Count == 0)
         {
-            return new EngineReport(
+            return new ObservedArchitecture(
                 Name,
                 0,
                 0,
-                [new ArchCheckResult("discover", null, null, false, false, "No assemblies found to analyze.", null, [])]);
+                new Dictionary<LayerId, ObservedLayerStats>(),
+                [],
+                new ObservedDependencyGraph(
+                    new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase),
+                    new Dictionary<string, IReadOnlySet<LayerId>>(StringComparer.OrdinalIgnoreCase)),
+                [new ViolationWitness("discover", "No assemblies found to analyze.", FallbackLocation: "discover")]);
         }
+
+        if (layers.Count > 64)
+            throw new NotSupportedException($"ArchUnitNetEngine supports up to 64 layers (got {layers.Count}).");
 
         var architecture = LoadArchitecture(options.AssemblyPaths, out var loadErrors, out var loadedCount);
-        var matrix = new LayerBitMatrix(spec);
-        var results = new List<ArchCheckResult>();
+        var warnings = loadErrors
+            .Select(e => new ViolationWitness("load", e, FallbackLocation: e))
+            .ToArray();
 
-        if (loadErrors.Count > 0)
+        ulong internalMask = 0;
+        ulong assemblyLayerMask = 0;
+        for (var i = 0; i < layers.Count; i++)
         {
-            var warnings = loadErrors.Select(e => new ViolationWitness("load", e, FallbackLocation: e)).ToArray();
-            results.Add(new ArchCheckResult(
-                "load-warnings",
-                null,
-                null,
-                true,
-                true,
-                $"Skipped {loadErrors.Count} assemblies on load.",
-                null,
-                warnings));
+            var bit = 1UL << i;
+            if (layers[i].Kind is LayerKind.Assembly or LayerKind.Namespace)
+                internalMask |= bit;
+            if (layers[i].Kind == LayerKind.Assembly)
+                assemblyLayerMask |= bit;
         }
 
-        var index = BuildInteractionIndex(matrix, architecture, collectSamples: true, options);
+        var matchCache = new Dictionary<(string Asm, string Ns, string Full), ulong>(TypeKeyComparer.OrdinalIgnoreCase);
 
-        foreach (var forbid in spec.ForbidRules)
+        ulong MatchMaskCached(IType type)
         {
-            if (options.FocusEdge is { } focus
-                && (!forbid.From.Equals(focus.From) || !forbid.To.Equals(focus.To)))
+            var asm = ShortAssemblyName(type.Assembly?.Name);
+            var ns = type.Namespace?.FullName ?? "";
+            var full = type.FullName ?? "";
+            var key = (asm, ns, full);
+            if (matchCache.TryGetValue(key, out var cached))
+                return cached;
+
+            ulong mask = 0;
+            for (var i = 0; i < layers.Count; i++)
             {
-                continue;
+                if (MatchesLayerParts(asm, ns, full, layers[i]))
+                    mask |= 1UL << i;
             }
 
-            if (!matrix.IndexById.TryGetValue(forbid.From, out var fromIdx)
-                || !matrix.IndexById.TryGetValue(forbid.To, out var toIdx))
-            {
-                results.Add(new ArchCheckResult(
-                    $"forbid {forbid.From} -> {forbid.To}",
-                    forbid.From,
-                    forbid.To,
-                    false,
-                    false,
-                    $"Unknown layer in forbid rule '{forbid.From} -> {forbid.To}'.",
-                    forbid.DocComment,
-                    []));
-                continue;
-            }
-
-            results.Add(EvaluateFromIndex(matrix, index, fromIdx, toIdx, forbid.DocComment, "forbid"));
+            matchCache[key] = mask;
+            return mask;
         }
 
-        if (spec.StrictAllow)
+        var typeCountsByLayer = new int[layers.Count];
+        var asmFromMasks = new Dictionary<string, ulong>(StringComparer.OrdinalIgnoreCase);
+        var asmDiffTargets = new Dictionary<string, ulong>(StringComparer.OrdinalIgnoreCase);
+        var asmSameTargets = new Dictionary<string, ulong>(StringComparer.OrdinalIgnoreCase);
+        var asmDepGraph = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+
+        var edgeWitnesses = new List<ViolationWitness>?[layers.Count, layers.Count];
+        var edgeWitnessSeen = new HashSet<(string SourceType, string TargetType)>?[layers.Count, layers.Count];
+        var asmWitnessCounts = new Dictionary<(string Asm, int From, int To), int>();
+
+        foreach (var type in architecture.Types)
         {
-            foreach (var fromIdx in LayerBitMatrix.EnumerateBits(matrix.InternalMask))
+            var fromMask = MatchMaskCached(type) & internalMask;
+            if (fromMask == 0)
+                continue;
+
+            var fromAsm = ShortAssemblyName(type.Assembly?.Name);
+            foreach (var fi in EnumerateBits(fromMask))
+                typeCountsByLayer[fi]++;
+
+            if (!string.IsNullOrEmpty(fromAsm))
             {
-                foreach (var toIdx in LayerBitMatrix.EnumerateBits(matrix.StrictAllowedMask[fromIdx]))
+                asmFromMasks.TryGetValue(fromAsm, out var prevFrom);
+                asmFromMasks[fromAsm] = prevFrom | fromMask;
+                if (!asmDepGraph.TryGetValue(fromAsm, out var adj))
                 {
-                    var fromLayer = matrix.Layers[fromIdx];
-                    var toLayer = matrix.Layers[toIdx];
-                    if (options.FocusEdge is { } focus
-                        && (!fromLayer.Id.Equals(focus.From) || !toLayer.Id.Equals(focus.To)))
-                    {
-                        continue;
-                    }
+                    adj = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    asmDepGraph[fromAsm] = adj;
+                }
+            }
 
-                    results.Add(EvaluateFromIndex(matrix, index, fromIdx, toIdx, null, "strict_allow"));
+            ulong typeDiffAsmMask = 0;
+            ulong typeSameAsmMask = 0;
+
+            foreach (var dep in type.Dependencies)
+            {
+                if (dep.Target is GenericParameter || dep.Target is null)
+                    continue;
+
+                var toAsm = ShortAssemblyName(dep.Target.Assembly?.Name);
+                if (!string.IsNullOrEmpty(fromAsm)
+                    && !string.IsNullOrEmpty(toAsm)
+                    && !string.Equals(fromAsm, toAsm, StringComparison.OrdinalIgnoreCase))
+                {
+                    asmDepGraph[fromAsm].Add(toAsm);
+                }
+
+                var toMask = MatchMaskCached(dep.Target);
+                if (toMask == 0)
+                    continue;
+
+                var isSameAsm = string.Equals(fromAsm, toAsm, StringComparison.OrdinalIgnoreCase);
+                if (isSameAsm)
+                    typeSameAsmMask |= toMask & ~assemblyLayerMask;
+                else
+                    typeDiffAsmMask |= toMask;
+
+                RecordWitness(
+                    layers,
+                    fromMask,
+                    toMask,
+                    isSameAsm,
+                    assemblyLayerMask,
+                    fromAsm,
+                    type.FullName ?? "",
+                    new ViolationWitness(fromAsm, dep.Target.FullName ?? dep.Target.Name, FallbackLocation: type.FullName),
+                    options.MaxWitnessesPerProject,
+                    options.MaxWitnessesPerEdge,
+                    edgeWitnesses,
+                    edgeWitnessSeen,
+                    asmWitnessCounts);
+            }
+
+            if (!string.IsNullOrEmpty(fromAsm))
+            {
+                if (typeDiffAsmMask != 0)
+                {
+                    asmDiffTargets.TryGetValue(fromAsm, out var prev);
+                    asmDiffTargets[fromAsm] = prev | typeDiffAsmMask;
+                }
+                if (typeSameAsmMask != 0)
+                {
+                    asmSameTargets.TryGetValue(fromAsm, out var prev);
+                    asmSameTargets[fromAsm] = prev | typeSameAsmMask;
                 }
             }
         }
 
-        if (spec.NoCycles.Count > 0 && options.FocusEdge is null)
+        // Fold per-assembly masks into ObservedArchitecture.
+        var layerStats = new Dictionary<LayerId, ObservedLayerStats>();
+        var layerAsmCounts = new int[layers.Count];
+        var layersByProject = new Dictionary<string, IReadOnlySet<LayerId>>(StringComparer.OrdinalIgnoreCase);
+        var edgeAssemblies = new HashSet<string>?[layers.Count, layers.Count];
+
+        foreach (var (asm, fromMask) in asmFromMasks)
         {
-            results.AddRange(EvaluateAssemblyCycles(matrix, architecture, spec.NoCycles));
+            var layerSet = new HashSet<LayerId>();
+            asmDiffTargets.TryGetValue(asm, out var diffMask);
+            asmSameTargets.TryGetValue(asm, out var sameMask);
+
+            foreach (var fi in EnumerateBits(fromMask))
+            {
+                layerAsmCounts[fi]++;
+                layerSet.Add(layers[fi].Id);
+
+                var combinedTo = (diffMask | sameMask) & ~(1UL << fi);
+                foreach (var ti in EnumerateBits(combinedTo))
+                {
+                    if ((assemblyLayerMask & (1UL << fi)) != 0
+                        && (assemblyLayerMask & (1UL << ti)) != 0
+                        && (diffMask & (1UL << ti)) == 0)
+                    {
+                        continue;
+                    }
+
+                    (edgeAssemblies[fi, ti] ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Add(asm);
+                }
+            }
+
+            layersByProject[asm] = layerSet;
         }
 
-        return new EngineReport(Name, loadedCount, architecture.Types.Count(), results);
+        for (var i = 0; i < layers.Count; i++)
+        {
+            if (layerAsmCounts[i] > 0 || typeCountsByLayer[i] > 0)
+                layerStats[layers[i].Id] = new ObservedLayerStats(layerAsmCounts[i], typeCountsByLayer[i]);
+        }
+
+        var observedEdges = new List<ObservedLayerEdge>();
+        for (var i = 0; i < layers.Count; i++)
+        {
+            for (var j = 0; j < layers.Count; j++)
+            {
+                if (i == j)
+                    continue;
+
+                var asms = edgeAssemblies[i, j];
+                if (asms is null || asms.Count == 0)
+                    continue;
+
+                var projects = asms.OrderBy(a => a, StringComparer.OrdinalIgnoreCase).ToArray();
+                var witnesses = edgeWitnesses[i, j]?.ToArray() ?? [];
+                observedEdges.Add(new ObservedLayerEdge(layers[i].Id, layers[j].Id, projects, witnesses));
+            }
+        }
+
+        return new ObservedArchitecture(
+            Name,
+            loadedCount,
+            architecture.Types.Count(),
+            layerStats,
+            observedEdges,
+            new ObservedDependencyGraph(asmDepGraph, layersByProject),
+            warnings);
+    }
+
+    private static void RecordWitness(
+        IReadOnlyList<LayerDef> layers,
+        ulong fromMask,
+        ulong toMask,
+        bool isSameAsm,
+        ulong assemblyLayerMask,
+        string fromAsm,
+        string sourceTypeFullName,
+        ViolationWitness witness,
+        int maxPerAsm,
+        int maxPerEdge,
+        List<ViolationWitness>?[,] edgeWitnesses,
+        HashSet<(string, string)>?[,] edgeWitnessSeen,
+        Dictionary<(string Asm, int From, int To), int> asmWitnessCounts)
+    {
+        foreach (var fi in EnumerateBits(fromMask))
+        {
+            var effectiveTo = toMask & ~(1UL << fi);
+            if (isSameAsm && (assemblyLayerMask & (1UL << fi)) != 0)
+                effectiveTo &= ~assemblyLayerMask;
+
+            foreach (var ti in EnumerateBits(effectiveTo))
+            {
+                var list = edgeWitnesses[fi, ti];
+                if (list is not null && list.Count >= maxPerEdge)
+                    continue;
+
+                var qKey = (fromAsm, fi, ti);
+                asmWitnessCounts.TryGetValue(qKey, out var used);
+                if (used >= maxPerAsm)
+                    continue;
+
+                list ??= edgeWitnesses[fi, ti] = [];
+                var seen = edgeWitnessSeen[fi, ti] ??= new HashSet<(string, string)>();
+                if (seen.Add((sourceTypeFullName, witness.TargetSymbol)))
+                {
+                    list.Add(witness);
+                    asmWitnessCounts[qKey] = used + 1;
+                }
+            }
+        }
     }
 
     private static ArchUnitNET.Domain.Architecture LoadArchitecture(
@@ -204,427 +364,7 @@ public sealed class ArchUnitNetEngine : IArchitectureEngine
         return new ArchLoader().LoadAssemblies(loaded.ToArray()).Build();
     }
 
-    private sealed class TypeInteractionIndex(int layerCount)
-    {
-        public int[] LayerTypeCounts { get; } = new int[layerCount];
-        public HashSet<string>[,] EdgeAssemblies { get; } = CreateAssemblyMatrix(layerCount);
-        public List<ViolationWitness>?[,] EdgeSamples { get; } = new List<ViolationWitness>?[layerCount, layerCount];
-        public HashSet<(string SourceType, string TargetType)>?[,] EdgeSampleSeen { get; } =
-            new HashSet<(string, string)>?[layerCount, layerCount];
-
-        private static HashSet<string>[,] CreateAssemblyMatrix(int n)
-        {
-            var m = new HashSet<string>[n, n];
-            for (var i = 0; i < n; i++)
-                for (var j = 0; j < n; j++)
-                    m[i, j] = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            return m;
-        }
-
-        public IReadOnlyList<ActualLayerEdge> BuildActualEdges(LayerBitMatrix matrix)
-        {
-            var list = new List<ActualLayerEdge>();
-            var n = matrix.Layers.Count;
-
-            for (var i = 0; i < n; i++)
-            {
-                for (var j = 0; j < n; j++)
-                {
-                    if (i == j)
-                        continue;
-
-                    var asms = EdgeAssemblies[i, j];
-                    if (asms.Count == 0)
-                        continue;
-
-                    var bit = 1UL << j;
-                    var status = (matrix.ForbiddenMask[i] & bit) != 0
-                        ? ActualEdgeStatus.Forbidden
-                        : (matrix.AllowedMask[i] & bit) != 0
-                            ? ActualEdgeStatus.Allowed
-                            : ActualEdgeStatus.Undeclared;
-
-                    var projects = asms.OrderBy(a => a, StringComparer.OrdinalIgnoreCase).ToArray();
-                    list.Add(new ActualLayerEdge(
-                        matrix.Layers[i].Id,
-                        matrix.Layers[j].Id,
-                        status,
-                        projects));
-                }
-            }
-
-            return list;
-        }
-    }
-
-    private static TypeInteractionIndex BuildInteractionIndex(
-        LayerBitMatrix matrix,
-        ArchUnitNET.Domain.Architecture architecture,
-        bool collectSamples,
-        ArchitectureEngineOptions options)
-    {
-        var n = matrix.Layers.Count;
-        var index = new TypeInteractionIndex(n);
-        var matchCache = new Dictionary<(string Asm, string Ns, string Full), ulong>(TypeKeyComparer.OrdinalIgnoreCase);
-
-        var perAsmQuota = options.AllAnchors || options.FocusEdge is not null ? int.MaxValue : 2;
-        var totalSampleCap = options.AllAnchors || options.FocusEdge is not null ? int.MaxValue : 25;
-
-        var ruleTargetMask = new ulong[n];
-        for (var i = 0; i < n; i++)
-            ruleTargetMask[i] = matrix.ForbiddenMask[i] | matrix.StrictAllowedMask[i];
-
-        if (options.FocusEdge is { } focus
-            && matrix.IndexById.TryGetValue(focus.From, out var fIdx)
-            && matrix.IndexById.TryGetValue(focus.To, out var tIdx))
-        {
-            for (var i = 0; i < n; i++)
-                ruleTargetMask[i] = i == fIdx ? (1UL << tIdx) : 0UL;
-        }
-
-        ulong MatchMaskCached(IType type)
-        {
-            var asm = ShortAssemblyName(type.Assembly?.Name);
-            var ns = type.Namespace?.FullName ?? "";
-            var full = type.FullName ?? "";
-            var key = (asm, ns, full);
-            if (matchCache.TryGetValue(key, out var cached))
-                return cached;
-
-            ulong mask = 0;
-            for (var i = 0; i < n; i++)
-            {
-                if (MatchesLayerParts(asm, ns, full, matrix.Layers[i]))
-                    mask |= 1UL << i;
-            }
-
-            matchCache[key] = mask;
-            return mask;
-        }
-
-        var asmFromMasks = new Dictionary<string, ulong>(StringComparer.OrdinalIgnoreCase);
-        var asmTargetMasksDiffAsm = new Dictionary<string, ulong>(StringComparer.OrdinalIgnoreCase);
-        var asmTargetMasksSameAsm = new Dictionary<string, ulong>(StringComparer.OrdinalIgnoreCase);
-        var asmSampleCount = new Dictionary<(string Asm, int From, int To), int>();
-
-        foreach (var type in architecture.Types)
-        {
-            var fromMask = MatchMaskCached(type) & matrix.InternalMask;
-            if (fromMask == 0)
-                continue;
-
-            var fromAsm = ShortAssemblyName(type.Assembly?.Name);
-            foreach (var fi in LayerBitMatrix.EnumerateBits(fromMask))
-                index.LayerTypeCounts[fi]++;
-
-            if (!string.IsNullOrEmpty(fromAsm))
-            {
-                asmFromMasks.TryGetValue(fromAsm, out var prevFrom);
-                asmFromMasks[fromAsm] = prevFrom | fromMask;
-            }
-
-            ulong needSampleMask = 0;
-            if (collectSamples)
-            {
-                foreach (var fi in LayerBitMatrix.EnumerateBits(fromMask))
-                    needSampleMask |= ruleTargetMask[fi];
-            }
-
-            ulong typeDiffAsmMask = 0;
-            ulong typeSameAsmMask = 0;
-
-            foreach (var dep in type.Dependencies)
-            {
-                if (dep.Target is GenericParameter || dep.Target is null)
-                    continue;
-
-                var toMask = MatchMaskCached(dep.Target);
-                if (toMask == 0)
-                    continue;
-
-                var toAsm = ShortAssemblyName(dep.Target.Assembly?.Name);
-                var isSameAsm = string.Equals(fromAsm, toAsm, StringComparison.OrdinalIgnoreCase);
-
-                if (isSameAsm)
-                    typeSameAsmMask |= toMask & ~matrix.AssemblyLayerMask;
-                else
-                    typeDiffAsmMask |= toMask;
-
-                var hitMask = toMask & needSampleMask;
-                if (hitMask != 0)
-                {
-                    var witness = new ViolationWitness(
-                        fromAsm,
-                        dep.Target.FullName ?? dep.Target.Name,
-                        FallbackLocation: type.FullName);
-
-                    RecordViolationSamples(
-                        matrix,
-                        index,
-                        fromMask,
-                        hitMask,
-                        isSameAsm,
-                        fromAsm,
-                        type.FullName ?? "",
-                        witness,
-                        perAsmQuota,
-                        totalSampleCap,
-                        asmSampleCount,
-                        ruleTargetMask);
-                }
-            }
-
-            if (!string.IsNullOrEmpty(fromAsm))
-            {
-                if (typeDiffAsmMask != 0)
-                {
-                    asmTargetMasksDiffAsm.TryGetValue(fromAsm, out var prev);
-                    asmTargetMasksDiffAsm[fromAsm] = prev | typeDiffAsmMask;
-                }
-                if (typeSameAsmMask != 0)
-                {
-                    asmTargetMasksSameAsm.TryGetValue(fromAsm, out var prev);
-                    asmTargetMasksSameAsm[fromAsm] = prev | typeSameAsmMask;
-                }
-            }
-        }
-
-        foreach (var (asm, fromMask) in asmFromMasks)
-        {
-            asmTargetMasksDiffAsm.TryGetValue(asm, out var diffMask);
-            asmTargetMasksSameAsm.TryGetValue(asm, out var sameMask);
-
-            foreach (var fi in LayerBitMatrix.EnumerateBits(fromMask))
-            {
-                var combinedTo = (diffMask | sameMask) & ~(1UL << fi);
-                foreach (var ti in LayerBitMatrix.EnumerateBits(combinedTo))
-                {
-                    if ((matrix.AssemblyLayerMask & (1UL << fi)) != 0
-                        && (matrix.AssemblyLayerMask & (1UL << ti)) != 0
-                        && (diffMask & (1UL << ti)) == 0)
-                    {
-                        continue;
-                    }
-
-                    index.EdgeAssemblies[fi, ti].Add(asm);
-                }
-            }
-        }
-
-        return index;
-    }
-
-    private static void RecordViolationSamples(
-        LayerBitMatrix matrix,
-        TypeInteractionIndex index,
-        ulong fromMask,
-        ulong hitMask,
-        bool isSameAsm,
-        string fromAsm,
-        string sourceTypeFullName,
-        ViolationWitness witness,
-        int perAsmQuota,
-        int totalSampleCap,
-        Dictionary<(string Asm, int From, int To), int> asmSampleCount,
-        ulong[] ruleTargetMask)
-    {
-        foreach (var fi in LayerBitMatrix.EnumerateBits(fromMask))
-        {
-            var effectiveHit = hitMask & ruleTargetMask[fi] & ~(1UL << fi);
-            if (isSameAsm && (matrix.AssemblyLayerMask & (1UL << fi)) != 0)
-                effectiveHit &= ~matrix.AssemblyLayerMask;
-
-            foreach (var ti in LayerBitMatrix.EnumerateBits(effectiveHit))
-            {
-                var samples = index.EdgeSamples[fi, ti];
-                if (samples is not null && samples.Count >= totalSampleCap)
-                    continue;
-
-                var qKey = (fromAsm, fi, ti);
-                asmSampleCount.TryGetValue(qKey, out var used);
-                if (used >= perAsmQuota)
-                    continue;
-
-                samples ??= index.EdgeSamples[fi, ti] = [];
-                var seen = index.EdgeSampleSeen[fi, ti] ??= new HashSet<(string, string)>();
-                if (seen.Add((sourceTypeFullName, witness.TargetSymbol)))
-                {
-                    samples.Add(witness);
-                    asmSampleCount[qKey] = used + 1;
-                }
-            }
-        }
-    }
-
-    private static ArchCheckResult EvaluateFromIndex(
-        LayerBitMatrix matrix,
-        TypeInteractionIndex index,
-        int fromIdx,
-        int toIdx,
-        string? docComment,
-        string kindLabel)
-    {
-        var fromId = matrix.Layers[fromIdx].Id;
-        var toId = matrix.Layers[toIdx].Id;
-        var ruleId = $"{kindLabel} {fromId} -> {toId}";
-        var fromCount = index.LayerTypeCounts[fromIdx];
-
-        if (fromCount == 0)
-        {
-            return new ArchCheckResult(
-                ruleId,
-                fromId,
-                toId,
-                true,
-                true,
-                $"Skipped '{ruleId}': layer '{fromId}' matched 0 types in loaded assemblies.",
-                docComment,
-                []);
-        }
-
-        var samples = index.EdgeSamples[fromIdx, toIdx];
-        if (samples is { Count: > 0 })
-        {
-            var asmsCount = index.EdgeAssemblies[fromIdx, toIdx].Count;
-            return new ArchCheckResult(
-                ruleId,
-                fromId,
-                toId,
-                false,
-                false,
-                $"FAIL {ruleId} ({asmsCount} assemblies, {samples.Count} sample(s))",
-                docComment,
-                samples);
-        }
-
-        return new ArchCheckResult(
-            ruleId,
-            fromId,
-            toId,
-            true,
-            false,
-            $"PASS {ruleId} ({fromCount} types checked)",
-            docComment,
-            []);
-    }
-
-    private static IEnumerable<ArchCheckResult> EvaluateAssemblyCycles(
-        LayerBitMatrix matrix,
-        ArchUnitNET.Domain.Architecture architecture,
-        IReadOnlyList<LayerId> cycleLayerIds)
-    {
-        ulong scopedMask = 0;
-        foreach (var id in cycleLayerIds)
-        {
-            if (!matrix.IndexById.TryGetValue(id, out var idx))
-            {
-                yield return new ArchCheckResult(
-                    $"no_cycles {id}",
-                    null,
-                    null,
-                    false,
-                    false,
-                    $"Unknown layer '{id}' in invariants.no_cycles.",
-                    null,
-                    []);
-                yield break;
-            }
-            scopedMask |= 1UL << idx;
-        }
-
-        var matchCache = new Dictionary<(string Asm, string Ns, string Full), bool>(TypeKeyComparer.OrdinalIgnoreCase);
-
-        bool IsInScope(IType t)
-        {
-            var asm = ShortAssemblyName(t.Assembly?.Name);
-            var ns = t.Namespace?.FullName ?? "";
-            var full = t.FullName ?? "";
-            var key = (asm, ns, full);
-            if (matchCache.TryGetValue(key, out var cached))
-                return cached;
-
-            var hit = false;
-            foreach (var idx in LayerBitMatrix.EnumerateBits(scopedMask))
-            {
-                if (MatchesLayerParts(asm, ns, full, matrix.Layers[idx]))
-                {
-                    hit = true;
-                    break;
-                }
-            }
-            matchCache[key] = hit;
-            return hit;
-        }
-
-        var scopedTypes = architecture.Types.Where(IsInScope).ToArray();
-        var assemblyNames = scopedTypes
-            .Select(t => ShortAssemblyName(t.Assembly?.Name))
-            .Where(n => !string.IsNullOrWhiteSpace(n))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        var edges = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var asm in assemblyNames)
-            edges[asm] = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var t in scopedTypes)
-        {
-            var fromAsm = ShortAssemblyName(t.Assembly?.Name);
-            if (string.IsNullOrWhiteSpace(fromAsm) || !edges.TryGetValue(fromAsm, out var adj))
-                continue;
-
-            foreach (var dep in t.Dependencies)
-            {
-                if (dep.Target is GenericParameter || dep.Target is null)
-                    continue;
-
-                var toAsm = ShortAssemblyName(dep.Target.Assembly?.Name);
-                if (!string.IsNullOrWhiteSpace(toAsm)
-                    && !string.Equals(fromAsm, toAsm, StringComparison.OrdinalIgnoreCase)
-                    && assemblyNames.Contains(toAsm))
-                {
-                    adj.Add(toAsm);
-                }
-            }
-        }
-
-        var cycles = CycleDetector.FindCycles(edges);
-        if (cycles.Count == 0)
-        {
-            yield return new ArchCheckResult(
-                "no_cycles",
-                null,
-                null,
-                true,
-                false,
-                $"PASS no_cycles ({assemblyNames.Count} assemblies checked)",
-                null,
-                []);
-        }
-        else
-        {
-            var witnesses = cycles
-                .Select(c => new ViolationWitness("cycle", c, FallbackLocation: c))
-                .ToArray();
-            yield return new ArchCheckResult(
-                "no_cycles",
-                null,
-                null,
-                false,
-                false,
-                $"FAIL no_cycles ({cycles.Count} cycle(s) found)",
-                null,
-                witnesses);
-        }
-    }
-
-    internal static bool MatchesLayer(IType type, LayerDef layer) =>
-        MatchesLayerParts(
-            ShortAssemblyName(type.Assembly?.Name),
-            type.Namespace?.FullName ?? "",
-            type.FullName ?? "",
-            layer);
-
-    internal static bool MatchesLayerParts(string asmName, string nsName, string fullName, LayerDef layer)
+    private static bool MatchesLayerParts(string asmName, string nsName, string fullName, LayerDef layer)
     {
         foreach (var pat in layer.Patterns)
         {
@@ -649,6 +389,16 @@ public sealed class ArchUnitNetEngine : IArchitectureEngine
         }
 
         return false;
+    }
+
+    private static IEnumerable<int> EnumerateBits(ulong mask)
+    {
+        while (mask != 0)
+        {
+            var bitIndex = BitOperations.TrailingZeroCount(mask);
+            yield return bitIndex;
+            mask &= mask - 1;
+        }
     }
 
     private static string ShortAssemblyName(string? assemblyFullName)
@@ -703,4 +453,3 @@ public sealed class ArchUnitNetEngine : IArchitectureEngine
         }
     }
 }
-
