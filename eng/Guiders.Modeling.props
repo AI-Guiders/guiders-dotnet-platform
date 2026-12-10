@@ -40,6 +40,8 @@
       Include="$(GuidersFSharpRoot)\src\AIGuiders.Platform.Modeling.Cockpit.Rules\AIGuiders.Platform.Modeling.Cockpit.Rules.fsproj" />
     <ProjectReference Condition="'$(UseGuidersModelingLanguage)' == 'true'"
       Include="$(GuidersFSharpRoot)\src\AIGuiders.Platform.Modeling.Language\AIGuiders.Platform.Modeling.Language.fsproj" />
+    <ProjectReference Condition="'$(UseGuidersModelingLanguageParse)' == 'true'"
+      Include="$(GuidersFSharpRoot)\src\AIGuiders.Platform.Modeling.Language.Parse\AIGuiders.Platform.Modeling.Language.Parse.fsproj" />
     <ProjectReference Condition="'$(UseGuidersModelingRelations)' == 'true'"
       Include="$(GuidersFSharpRoot)\src\AIGuiders.Platform.Modeling.LanguageIntelligence.Relations\AIGuiders.Platform.Modeling.LanguageIntelligence.Relations.fsproj" />
     <ProjectReference Condition="'$(UseGuidersModelingBuild)' == 'true'"

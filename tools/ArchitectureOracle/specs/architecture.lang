@@ -1,0 +1,57 @@
+module language architecture
+namespace Guiders.Architecture.Language
+
+extensions
+    unit = [".arch"]
+    project = [".archproj"]
+    entry = [system]
+end extensions
+
+keywords
+    control = [strict, allow, forbid, no_cycles, forbid_api]
+end keywords
+
+units
+    | unit         | import_as     | role        |
+    | registry     | registries    | declaration |
+    | texts        | texts         | declaration |
+    | architecture | architectures | consumer    |
+    | system       | -             | root        |
+end units
+
+blocks
+    with
+        form = named
+    end with
+
+    | keyword |
+    | layer   |
+
+    with
+        form = anonymous
+    end with
+
+    | keyword    |
+    | layers     |
+    | allow      |
+    | forbid     |
+    | invariants |
+    | with       |
+end blocks
+
+operators
+    | id         | syntax | composition     | kind      | scopes               |
+    | dot        | .      | Atom(Dot)       | atom      | *                    |
+    | eq         | =      | Atom(Eq)        | atom      | *                    |
+    | flow_arrow | ->     | Minus + Greater | composite | architecture, allow, forbid |
+    | brackets   | [ … ]  | Circumfix([, ]) | circumfix | *                    |
+end operators
+
+subgrammars
+    | id               | kind      | operators         | scopes                    | ast_node            |
+    | flow_grammar     | graph     | ->, .             | architecture, allow, forbid | FlowLinkDeclaration |
+    | property_grammar | value     | =, ., [ … ]       | *                         | PropertyAssignment  |
+    | table_grammar    | construct | \|                | *                         | TableRowDeclaration |
+end subgrammars
+
+end language

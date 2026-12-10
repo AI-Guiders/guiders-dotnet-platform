@@ -1,0 +1,47 @@
+/// Целевая архитектура слоёв Guiders Platform (GUIDERS-ADR-0001 / GUIDERS-FSHARP-ADR-0002).
+/// Этот файл — единый источник истины и для схемы архитектуры, и для проверок ArchUnitNET.
+module architecture platform_layers
+namespace Guiders.Platform.Architecture
+
+layers
+    with
+        kind = assembly
+    end with
+
+    | id        | pattern                        |
+    | modeling  | AIGuiders.Platform.Modeling.*  |
+    | notations | AIGuiders.Platform.Notations.* |
+    | authoring | AIGuiders.Platform.Authoring.* |
+    | execution | AIGuiders.Platform.Execution.* |
+
+    | id        | kind     | pattern                                              |
+    | ui_extern | external | Microsoft.AspNetCore.*, Avalonia.*, System.Windows.* |
+    | fs_io     | api      | System.IO.File, System.IO.Directory                  |
+end layers
+
+/// Разрешённая топология зависимостей (из неё же строится визуальная схема)
+allow
+    execution -> modeling
+    execution -> notations
+    execution -> authoring
+    authoring -> modeling
+    authoring -> notations
+end allow
+
+/// Явные барьеры слоёв и запрет UI/IO протечек
+forbid
+    modeling -> execution
+    modeling -> authoring
+    modeling -> ui_extern
+    modeling -> fs_io
+    notations -> execution
+    authoring -> execution
+    execution -> ui_extern
+end forbid
+
+invariants
+    strict_allow = false
+    no_cycles = [modeling, notations, authoring, execution]
+end invariants
+
+end architecture
