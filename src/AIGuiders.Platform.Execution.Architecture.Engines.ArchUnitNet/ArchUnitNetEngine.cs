@@ -6,9 +6,9 @@ using ArchUnitNET.Loader;
 
 namespace AIGuiders.Platform.Execution.Architecture.Engines.ArchUnitNet;
 
-public static class AssemblyDiscovery
+public sealed class AssemblyDiscovery : IAssemblyDiscovery
 {
-    public static IReadOnlyList<string> DiscoverFromDirectory(string dir)
+    public IReadOnlyList<string> DiscoverFromDirectory(string dir)
     {
         if (!Directory.Exists(dir))
             throw new DirectoryNotFoundException($"Assemblies directory not found: '{dir}'.");
@@ -19,7 +19,7 @@ public static class AssemblyDiscovery
             .ToArray();
     }
 
-    public static IReadOnlyList<string> DiscoverFromRepoRoot(string repoRoot, string? preferredConfig = null)
+    public IReadOnlyList<string> DiscoverFromRepoRoot(string repoRoot, string? preferredConfig = null)
     {
         if (!Directory.Exists(repoRoot))
             throw new DirectoryNotFoundException($"Repository root not found: '{repoRoot}'.");

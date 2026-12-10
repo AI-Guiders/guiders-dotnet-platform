@@ -1,16 +1,20 @@
 using AIGuiders.Platform.Execution.Architecture;
-using AIGuiders.Platform.Execution.Architecture.Engines.ArchUnitNet;
-using AIGuiders.Platform.Execution.Architecture.Engines.Roslyn;
 using AIGuiders.Platform.Execution.Architecture.Render;
-using AIGuiders.Platform.Execution.Ide.Session;
-using AIGuiders.Platform.Modeling.Ide.Session;
-using AIGuiders.Platform.Tools.ArchitectureOracle.DataAcquisition;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace AIGuiders.Platform.Tools.ArchitectureOracle;
 
-static class Program
+public sealed class ArchitectureOracleApp(
+    IArchitectureSpecCompiler compiler,
+    IArchitectureKernel kernel,
+    IArchitectureRenderPipeline renderPipeline,
+    IAssemblyDiscovery assemblyDiscovery,
+    IAspecReversePlanner reversePlanner,
+    IAspecScaffoldPlanner scaffoldPlanner,
+    IScaffoldExecutor scaffoldExecutor,
+    ISolutionTopologySource topologySource)
 {
-    public static int Main(string[] args)
+    public int Run(string[] args)
     {
         if (args.Length == 0 || args is ["-h"] or ["--help"])
         {
@@ -20,16 +24,12 @@ static class Program
 
         try
         {
-            var registry = new ArchitectureEngineRegistry()
-                .Register(new ArchUnitNetEngine())
-                .Register(new RoslynEngine());
-
             var opts = CliOptions.Parse(args);
             return args[0] switch
             {
                 "check" => RunCheck(opts),
-                "verify" => RunVerify(opts, registry),
-                "graph" => RunGraph(opts, registry),
+                "verify" => RunVerify(opts),
+                "graph" => RunGraph(opts),
                 "reverse" => RunReverse(opts),
                 "scaffold" => RunScaffold(opts),
                 var cmd => Unknown(cmd),
@@ -42,7 +42,7 @@ static class Program
         }
     }
 
-    private static int RunCheck(CliOptions opts)
+    private int RunCheck(CliOptions opts)
     {
         var spec = CompileSpecOrFail(opts);
         if (spec is null)
@@ -53,14 +53,14 @@ static class Program
         return 0;
     }
 
-    private static int RunVerify(CliOptions opts, ArchitectureEngineRegistry registry)
+    private int RunVerify(CliOptions opts)
     {
         var spec = CompileSpecOrFail(opts);
         if (spec is null)
             return 1;
 
-        var request = opts.ToKernelRequest(registry);
-        var reports = ArchitectureKernel.Verify(spec, registry, request);
+        var request = opts.ToKernelRequest(kernel, assemblyDiscovery);
+        var reports = kernel.Verify(spec, request);
 
         foreach (var report in reports)
         {
@@ -80,22 +80,23 @@ static class Program
 
         if (!string.IsNullOrWhiteSpace(opts.EmitFormat))
         {
-            var scene = ArchitectureKernel.BuildDeclaredScene(spec, reports);
-            WriteRenderResult(ArchitectureRenderPipeline.Render(scene, opts.EmitFormat), opts.OutPath);
+            var scene = kernel.BuildDeclaredScene(spec, reports);
+            var format = ArchitectureRenderPipeline.ParseFormat(opts.EmitFormat);
+            WriteRenderResult(renderPipeline.Render(scene, format), opts.OutPath);
         }
 
         return reports.All(r => r.Passed) ? 0 : 1;
     }
 
-    private static int RunGraph(CliOptions opts, ArchitectureEngineRegistry registry)
+    private int RunGraph(CliOptions opts)
     {
         var spec = CompileSpecOrFail(opts);
         if (spec is null)
             return 1;
 
         var scene = opts.Actual
-            ? ArchitectureKernel.BuildActualScene(spec, registry, opts.ToKernelRequest(registry))
-            : ArchitectureKernel.BuildDeclaredScene(spec);
+            ? kernel.BuildActualScene(spec, opts.ToKernelRequest(kernel, assemblyDiscovery))
+            : kernel.BuildDeclaredScene(spec);
 
         if (scene.IsAllClear)
         {
@@ -103,45 +104,21 @@ static class Program
             return 0;
         }
 
-        WriteRenderResult(ArchitectureRenderPipeline.Render(scene, opts.Format ?? "elk"), opts.OutPath);
+        var format = ArchitectureRenderPipeline.ParseFormat(opts.Format);
+        WriteRenderResult(renderPipeline.Render(scene, format), opts.OutPath);
         return 0;
     }
 
-    private static int RunReverse(CliOptions opts)
+    private int RunReverse(CliOptions opts)
     {
         var slnxPath = Path.GetFullPath(opts.Require("--slnx"));
         var outDir = Path.GetFullPath(opts.Require("--out"));
-        var slnxDir = Path.GetDirectoryName(slnxPath)!;
         var projectName = opts.Get("--name") ?? Path.GetFileNameWithoutExtension(slnxPath);
         var rootNs = opts.Get("--namespace") ?? projectName;
 
-        var graph = DotNetSlnxGraphSources.Load(slnxPath);
-        var items = graph.Projects
-            .Select(p =>
-            {
-                var abs = Path.GetFullPath(p.AbsolutePath);
-                var rel = Path.GetRelativePath(slnxDir, abs).Replace('\\', '/');
-                return new ReverseProjectItem(Path.GetFileNameWithoutExtension(abs), rel);
-            })
-            .ToArray();
+        var snapshot = topologySource.Load(slnxPath);
+        var plan = reversePlanner.BuildFromSolution(projectName, rootNs, snapshot.Projects, snapshot.Edges);
 
-        var nameById = graph.Projects.ToDictionary(
-            p => p.Id,
-            p => Path.GetFileNameWithoutExtension(p.AbsolutePath));
-
-        var edges = new List<ReverseProjectEdge>();
-        foreach (var rel in SolutionGraphModule.projectRefEdges(graph))
-        {
-            if (rel.From is GraphNodeRef.SessionProject fromNode
-                && rel.To is GraphNodeRef.SessionProject toNode
-                && nameById.TryGetValue(fromNode.Item, out var fromName)
-                && nameById.TryGetValue(toNode.Item, out var toName))
-            {
-                edges.Add(new ReverseProjectEdge(fromName, toName));
-            }
-        }
-
-        var plan = AspecReversePlanner.BuildFromSolution(projectName, rootNs, items, edges);
         foreach (var file in plan.Files)
         {
             var fullOut = Path.Combine(outDir, file.RelativePath);
@@ -153,7 +130,7 @@ static class Program
         return 0;
     }
 
-    private static int RunScaffold(CliOptions opts)
+    private int RunScaffold(CliOptions opts)
     {
         var spec = CompileSpecOrFail(opts);
         if (spec is null)
@@ -164,25 +141,18 @@ static class Program
         var solName = opts.Get("--name");
         var overwrite = opts.HasFlag("--overwrite");
 
-        var plan = AspecScaffoldPlanner.BuildFromSpec(spec, new ScaffoldOptions(solName, tfm));
-        var summary = DotNetScaffoldDal.Execute(plan, outDir, overwrite);
+        var plan = scaffoldPlanner.BuildFromSpec(spec, new ScaffoldOptions(solName, tfm));
+        var summary = scaffoldExecutor.Execute(plan, outDir, overwrite);
 
         Console.WriteLine(
             $"OK scaffold {plan.SolutionRelativePath} -> {outDir} (projects={summary.ProjectsCreated}, references={summary.ReferencesAdded})");
         return 0;
     }
 
-    private static void EnsureDir(string filePath)
-    {
-        var dir = Path.GetDirectoryName(Path.GetFullPath(filePath));
-        if (!string.IsNullOrWhiteSpace(dir))
-            Directory.CreateDirectory(dir);
-    }
-
-    private static ArchitectureSpec? CompileSpecOrFail(CliOptions opts)
+    private ArchitectureSpec? CompileSpecOrFail(CliOptions opts)
     {
         var specPath = opts.Require("--spec");
-        var spec = ArchitectureSpecLoader.LoadFile(specPath, opts.LangPath);
+        var spec = compiler.CompileFile(specPath, opts.LangPath);
 
         foreach (var d in spec.Diagnostics)
         {
@@ -193,6 +163,13 @@ static class Program
         return spec.HasErrors ? null : spec;
     }
 
+    private static void EnsureDir(string filePath)
+    {
+        var dir = Path.GetDirectoryName(Path.GetFullPath(filePath));
+        if (!string.IsNullOrWhiteSpace(dir))
+            Directory.CreateDirectory(dir);
+    }
+
     private static void WriteRenderResult(RenderResult result, string? outPath)
     {
         if (string.IsNullOrWhiteSpace(outPath))
@@ -201,9 +178,7 @@ static class Program
         }
         else
         {
-            var dir = Path.GetDirectoryName(Path.GetFullPath(outPath));
-            if (!string.IsNullOrWhiteSpace(dir))
-                Directory.CreateDirectory(dir);
+            EnsureDir(outPath);
             File.WriteAllText(outPath, result.Text);
             Console.WriteLine($"Wrote {outPath}");
         }
@@ -219,8 +194,8 @@ static class Program
     private static void PrintHelp()
     {
         Console.WriteLine("architecture-oracle — CompilerPipeline -> Kernel -> RenderPipeline (GUIDERS-ADR-0070 / 0071)");
-        Console.WriteLine("  check  --spec <file.arch> [--lang <architecture.lang>]");
-        Console.WriteLine("  verify --spec <file.arch> (--root <repoRoot> | --solution <slnx|sln> | --assemblies <dir>) [--engine archunitnet|roslyn|all] [--focus <from->to>] [--all-anchors] [--emit elk|abeta] [--out <file>]");
+        Console.WriteLine("  check    --spec <file.as|file.asproj> [--lang <architecture.lang>]");
+        Console.WriteLine("  verify   --spec <file.as|file.asproj> (--root <repoRoot> | --solution <slnx|sln> | --assemblies <dir>) [--engine archunitnet|roslyn|all] [--focus <from->to>] [--all-anchors] [--emit elk|abeta] [--out <file>]");
         Console.WriteLine("  graph    --spec <file.as|file.asproj> [--fmt elk|abeta] [--actual --root <repoRoot> [--engine archunitnet|roslyn] [--all]] [--out <file>]");
         Console.WriteLine("  reverse  --slnx <path.slnx> --out <dir> [--name <projectName>] [--namespace <Ns>]");
         Console.WriteLine("  scaffold --spec <file.as|file.asproj> --out <dir> [--name <Solution>] [--tfm net11.0] [--overwrite]");
@@ -243,7 +218,9 @@ static class Program
         public string? Get(string flag) =>
             Values.TryGetValue(flag, out var v) ? v : null;
 
-        public ArchitectureKernelRequest ToKernelRequest(ArchitectureEngineRegistry registry)
+        public ArchitectureKernelRequest ToKernelRequest(
+            IArchitectureKernel kernel,
+            IAssemblyDiscovery discovery)
         {
             var engineRaw = Get("--engine") ?? "archunitnet";
             var root = Get("--root");
@@ -251,15 +228,15 @@ static class Program
             var assembliesDir = Get("--assemblies");
             var config = Get("--configuration");
 
-            var resolvedEngines = registry.Resolve([engineRaw]);
+            var resolvedEngines = kernel.ResolveEngines([engineRaw]);
             IReadOnlyList<string> assemblyPaths = [];
             if (resolvedEngines.Any(e => e.RequiresCompiledAssemblies))
             {
                 assemblyPaths =
                     !string.IsNullOrWhiteSpace(assembliesDir)
-                        ? AssemblyDiscovery.DiscoverFromDirectory(assembliesDir)
+                        ? discovery.DiscoverFromDirectory(assembliesDir)
                         : !string.IsNullOrWhiteSpace(root)
-                            ? AssemblyDiscovery.DiscoverFromRepoRoot(root, config)
+                            ? discovery.DiscoverFromRepoRoot(root, config)
                             : throw new ArgumentException("Either --root <repoRoot> or --assemblies <dir> is required.");
             }
             else if (string.IsNullOrWhiteSpace(root) && string.IsNullOrWhiteSpace(solution))
@@ -308,5 +285,17 @@ static class Program
 
             return new CliOptions(values, flags);
         }
+    }
+}
+
+static class Program
+{
+    public static int Main(string[] args)
+    {
+        using var provider = new ServiceCollection()
+            .AddArchitectureOracle()
+            .BuildServiceProvider();
+
+        return provider.GetRequiredService<ArchitectureOracleApp>().Run(args);
     }
 }

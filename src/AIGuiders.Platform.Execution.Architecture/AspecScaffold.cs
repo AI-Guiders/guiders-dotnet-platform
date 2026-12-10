@@ -23,9 +23,14 @@ public sealed record ScaffoldPlan(
     IReadOnlyList<ScaffoldProject> Projects,
     IReadOnlyList<ScaffoldReference> References);
 
-public static class AspecScaffoldPlanner
+public interface IAspecScaffoldPlanner
 {
-    public static ScaffoldPlan BuildFromSpec(ArchitectureSpec spec, ScaffoldOptions? options = null)
+    ScaffoldPlan BuildFromSpec(ArchitectureSpec spec, ScaffoldOptions? options = null);
+}
+
+public sealed class AspecScaffoldPlanner : IAspecScaffoldPlanner
+{
+    public ScaffoldPlan BuildFromSpec(ArchitectureSpec spec, ScaffoldOptions? options = null)
     {
         options ??= new ScaffoldOptions();
         if (spec.HasErrors)

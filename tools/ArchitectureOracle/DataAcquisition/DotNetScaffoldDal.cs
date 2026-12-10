@@ -3,15 +3,10 @@ using AIGuiders.Platform.Execution.Architecture;
 
 namespace AIGuiders.Platform.Tools.ArchitectureOracle.DataAcquisition;
 
-public sealed record ScaffoldExecutionSummary(
-    string SolutionPath,
-    int ProjectsCreated,
-    int ReferencesAdded);
-
 /// <summary>DAL adapter executing <see cref="ScaffoldPlan"/> via standard <c>dotnet</c> CLI.</summary>
-public static class DotNetScaffoldDal
+public sealed class DotNetScaffoldDal : IScaffoldExecutor
 {
-    public static ScaffoldExecutionSummary Execute(ScaffoldPlan plan, string outputRoot, bool overwrite = false)
+    public ScaffoldExecutionSummary Execute(ScaffoldPlan plan, string outputRoot, bool overwrite = false)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputRoot);

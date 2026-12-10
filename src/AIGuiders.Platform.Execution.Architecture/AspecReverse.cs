@@ -19,9 +19,18 @@ public sealed record AspecProjectPlan(
     string RootNamespace,
     IReadOnlyList<AspecGeneratedFile> Files);
 
-public static class AspecReversePlanner
+public interface IAspecReversePlanner
 {
-    public static AspecProjectPlan BuildFromSolution(
+    AspecProjectPlan BuildFromSolution(
+        string projectName,
+        string rootNamespace,
+        IReadOnlyList<ReverseProjectItem> projects,
+        IReadOnlyList<ReverseProjectEdge> edges);
+}
+
+public sealed class AspecReversePlanner : IAspecReversePlanner
+{
+    public AspecProjectPlan BuildFromSolution(
         string projectName,
         string rootNamespace,
         IReadOnlyList<ReverseProjectItem> projects,

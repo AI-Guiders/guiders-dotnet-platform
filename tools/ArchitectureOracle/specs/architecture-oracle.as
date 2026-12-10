@@ -27,6 +27,7 @@ end allow
 
 /// Явные внешние барьеры (остальные внутренние рёбра закрыты политикой default = deny)
 deny
+    arch_core -> fs_io
     arch_core -> ui_extern
     arch_render -> fs_io
     arch_render -> ui_extern

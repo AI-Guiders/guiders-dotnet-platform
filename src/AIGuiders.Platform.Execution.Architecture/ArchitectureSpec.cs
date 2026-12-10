@@ -10,118 +10,101 @@ using Microsoft.FSharp.Core;
 
 namespace AIGuiders.Platform.Execution.Architecture;
 
-public readonly record struct LayerId : IEquatable<LayerId>
+public interface IArchitectureSpecCompiler
 {
-    public string Value { get; }
-
-    public LayerId(string value)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(value);
-        Value = value.Trim();
-    }
-
-    public bool Equals(LayerId other) =>
-        StringComparer.OrdinalIgnoreCase.Equals(Value, other.Value);
-
-    public override int GetHashCode() =>
-        StringComparer.OrdinalIgnoreCase.GetHashCode(Value ?? "");
-
-    public override string ToString() => Value ?? "";
+    LanguageAlphabet LoadLanguage(string? languagePath = null);
+    ArchitectureSpec CompileFile(string specOrProjectPath, string? languagePath = null);
+    ArchitectureSpec CompileText(string logicalPath, string specText, string? languagePath = null);
+    ArchitectureSpec FromCompilation(CompilationResult result, string fallbackName = "architecture");
 }
 
-public enum LayerKind
+public sealed class ArchitectureSpecCompiler(
+    ILanguageWorkspaceSource workspaceSource,
+    string? defaultLanguagePath = null) : IArchitectureSpecCompiler
 {
-    Assembly,
-    Namespace,
-    External,
-    Api,
-}
+    private readonly ILanguageWorkspaceSource _workspace =
+        workspaceSource ?? throw new ArgumentNullException(nameof(workspaceSource));
 
-public sealed record LayerDef(LayerId Id, LayerKind Kind, string[] Patterns);
+    public string DefaultLanguagePath =>
+        string.IsNullOrWhiteSpace(defaultLanguagePath)
+            ? Path.Combine(AppContext.BaseDirectory, "specs", "architecture.lang")
+            : defaultLanguagePath;
 
-public enum ArchEdgeKind
-{
-    Allow,
-    Deny,
-}
-
-public enum DefaultLayerPolicy
-{
-    Allow,
-    Deny,
-}
-
-public sealed record ArchEdgeRule(LayerId From, LayerId To, ArchEdgeKind Kind, string? DocComment);
-
-public sealed record ArchitectureSpec(
-    string Name,
-    string? Namespace,
-    IReadOnlyList<LayerDef> Layers,
-    IReadOnlyList<ArchEdgeRule> AllowRules,
-    IReadOnlyList<ArchEdgeRule> DenyRules,
-    DefaultLayerPolicy DefaultPolicy,
-    IReadOnlyList<LayerId> NoCycles,
-    IReadOnlyList<CompiledUnitDiagnostic> Diagnostics)
-{
-    public bool HasErrors =>
-        Diagnostics.Any(d => d.Diagnostic.Severity == LanguageDiagnosticSeverity.Error);
-}
-
-public static class ArchitectureSpecLoader
-{
-    public static string DefaultLanguagePath =>
-        Path.Combine(AppContext.BaseDirectory, "specs", "architecture.lang");
-
-    public static LanguageAlphabet LoadLanguage(string? languagePath = null)
+    public LanguageAlphabet LoadLanguage(string? languagePath = null)
     {
         var path = string.IsNullOrWhiteSpace(languagePath) ? DefaultLanguagePath : languagePath;
-        if (!File.Exists(path))
+        var textOpt = _workspace.TryReadText(path);
+        if (textOpt is null || !FSharpOption<string>.get_IsSome(textOpt))
             throw new FileNotFoundException($"Architecture language definition not found: '{path}'.", path);
 
-        return LanguageDefinition.parse(File.ReadAllText(path));
+        return LanguageDefinition.parse(textOpt.Value);
     }
 
-    public static ArchitectureSpec LoadFile(string specOrProjectPath, string? languagePath = null)
+    public ArchitectureSpec CompileFile(string specOrProjectPath, string? languagePath = null)
     {
-        var fullPath = Path.GetFullPath(specOrProjectPath);
         var alphabet = LoadLanguage(languagePath);
         var defaultOpts = LanguageCompileOptionsModule.defaultFor(alphabet);
         var opts = new LanguageCompileOptions(false, defaultOpts.ProjectOptions, defaultOpts.Grammars);
 
-        CompilationResult result;
-        if (Directory.Exists(fullPath) || fullPath.EndsWith(".asproj", StringComparison.OrdinalIgnoreCase))
+        if (_workspace.DirectoryExists(specOrProjectPath)
+            || specOrProjectPath.EndsWith(".asproj", StringComparison.OrdinalIgnoreCase))
         {
-            var projectDir = Directory.Exists(fullPath) ? fullPath : Path.GetDirectoryName(fullPath)!;
-            if (!Directory.Exists(projectDir))
+            var projectTarget = _workspace.FileExists(specOrProjectPath) || _workspace.DirectoryExists(specOrProjectPath)
+                ? specOrProjectPath
+                : Path.GetFullPath(specOrProjectPath);
+            var projectDir = _workspace.DirectoryExists(projectTarget)
+                ? projectTarget
+                : Path.GetDirectoryName(projectTarget)!;
+
+            if (!_workspace.DirectoryExists(projectDir))
                 throw new DirectoryNotFoundException($"ASpec project directory not found: '{projectDir}'.");
 
-            result = LanguageCompiler.compileProjectWithSource(
-                DiskLanguageWorkspaceSource.Instance,
+            var projResult = LanguageCompiler.compileProjectWithSource(
+                _workspace,
                 alphabet,
                 UnitProjectorRegistryModule.core,
                 opts,
                 projectDir);
 
-            return FromCompilation(result, Path.GetFileNameWithoutExtension(fullPath));
+            return FromCompilation(projResult, Path.GetFileNameWithoutExtension(projectTarget));
         }
 
-        if (!File.Exists(fullPath))
-            throw new FileNotFoundException($"Architecture spec not found: '{fullPath}'.", fullPath);
+        var lookupPath = _workspace.FileExists(specOrProjectPath)
+            ? specOrProjectPath
+            : Path.GetFullPath(specOrProjectPath);
 
-        var text = File.ReadAllText(fullPath);
-        result = LanguageCompiler.compileInMemory(
+        var textOpt = _workspace.TryReadText(lookupPath);
+        if (textOpt is null || !FSharpOption<string>.get_IsSome(textOpt))
+            throw new FileNotFoundException($"Architecture spec not found: '{lookupPath}'.", lookupPath);
+
+        var result = LanguageCompiler.compileInMemory(
             alphabet,
             UnitProjectorRegistryModule.core,
             opts,
-            [Tuple.Create(fullPath, text)]);
+            [Tuple.Create(lookupPath, textOpt.Value)]);
 
-        return FromCompilation(result, Path.GetFileNameWithoutExtension(fullPath));
+        return FromCompilation(result, Path.GetFileNameWithoutExtension(lookupPath));
+    }
+
+    public ArchitectureSpec CompileText(string logicalPath, string specText, string? languagePath = null)
+    {
+        var alphabet = LoadLanguage(languagePath);
+        var defaultOpts = LanguageCompileOptionsModule.defaultFor(alphabet);
+        var opts = new LanguageCompileOptions(false, defaultOpts.ProjectOptions, defaultOpts.Grammars);
+
+        var result = LanguageCompiler.compileInMemory(
+            alphabet,
+            UnitProjectorRegistryModule.core,
+            opts,
+            [Tuple.Create(logicalPath, specText)]);
+
+        return FromCompilation(result, Path.GetFileNameWithoutExtension(logicalPath));
     }
 
     private static T? UnwrapOption<T>(FSharpOption<T>? opt) where T : class =>
         opt is not null && FSharpOption<T>.get_IsSome(opt) ? opt.Value : null;
 
-    public static ArchitectureSpec FromCompilation(CompilationResult result, string fallbackName = "architecture")
+    public ArchitectureSpec FromCompilation(CompilationResult result, string fallbackName = "architecture")
     {
         var archUnits = result.Units
             .Where(u =>
@@ -315,22 +298,6 @@ public static class ArchitectureSpecLoader
         }
     }
 
-    private sealed class DiskLanguageWorkspaceSource : ILanguageWorkspaceSource
-    {
-        public static readonly DiskLanguageWorkspaceSource Instance = new();
-
-        public bool FileExists(string path) => File.Exists(path);
-        public bool DirectoryExists(string path) => Directory.Exists(path);
-
-        public FSharpOption<string> TryReadText(string path) =>
-            File.Exists(path) ? FSharpOption<string>.Some(File.ReadAllText(path)) : FSharpOption<string>.None;
-
-        public string[] EnumerateFiles(string directory, string pattern, bool recursive) =>
-            Directory.Exists(directory)
-                ? Directory.GetFiles(directory, pattern, recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly)
-                : [];
-    }
-
     private static IEnumerable<string> ExtractValueItems(PropertySyntax prop)
     {
         if (prop.Value is PropertyValueSyntax.BracketList bl)
@@ -406,4 +373,3 @@ public static class ArchitectureInvariantLaws
         return diags;
     }
 }
-
