@@ -1,4 +1,9 @@
-using System.Text;
+using AIGuiders.Platform.Modeling.Core.Identity;
+using AIGuiders.Platform.Modeling.Language.Parse.Core;
+using AIGuiders.Platform.Modeling.Language.Parse.Formatting;
+using AIGuiders.Platform.Modeling.Language.Parse.Lexing;
+using AIGuiders.Platform.Modeling.Language.Parse.Syntax;
+using Microsoft.FSharp.Core;
 
 namespace AIGuiders.Platform.Execution.Architecture;
 
@@ -22,6 +27,7 @@ public sealed record AspecProjectPlan(
 public interface IAspecReversePlanner
 {
     AspecProjectPlan BuildFromSolution(
+        LanguageAlphabet alphabet,
         string projectName,
         string rootNamespace,
         IReadOnlyList<ReverseProjectItem> projects,
@@ -31,14 +37,15 @@ public interface IAspecReversePlanner
 public sealed class AspecReversePlanner : IAspecReversePlanner
 {
     public AspecProjectPlan BuildFromSolution(
+        LanguageAlphabet alphabet,
         string projectName,
         string rootNamespace,
         IReadOnlyList<ReverseProjectItem> projects,
         IReadOnlyList<ReverseProjectEdge> edges)
     {
-        var srcProjects = projects
-            .Where(p => IsUnderSourceTree(p.RelativePath))
-            .ToArray();
+        ArgumentNullException.ThrowIfNull(alphabet);
+
+        var srcProjects = projects.Where(p => IsUnderSourceTree(p.RelativePath)).ToArray();
         if (srcProjects.Length == 0)
             srcProjects = projects.ToArray();
 
@@ -51,137 +58,274 @@ public sealed class AspecReversePlanner : IAspecReversePlanner
             layerByProject[proj.Name] = (family, layerId, pattern);
         }
 
-        // Group layers by family -> distinct (LayerId, Patterns)
         var families = layerByProject.Values
             .GroupBy(x => x.Family, StringComparer.OrdinalIgnoreCase)
             .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
-        var layerEdges = new HashSet<(LayerId From, LayerId To)>();
-        foreach (var edge in edges)
-        {
-            if (!layerByProject.TryGetValue(edge.FromProject, out var fromInfo)
-                || !layerByProject.TryGetValue(edge.ToProject, out var toInfo))
-            {
-                continue;
-            }
+        var layerEdges = CollectLayerEdges(edges, layerByProject);
+        var unitExt = ResolveFirstExtension(alphabet.UnitFileExtensions, ".as");
+        var projExt = ResolveFirstExtension(alphabet.ProjectFileExtensions, ".asproj");
+        var (archKind, importKind) = ResolveConsumerUnitKinds(alphabet);
+        var systemKind = ResolveRootUnitKind(alphabet);
 
-            if (!fromInfo.LayerId.Equals(toInfo.LayerId))
-                layerEdges.Add((fromInfo.LayerId, toInfo.LayerId));
-        }
+        long counter = 0;
+        var nextId = FuncConvert.FromFunc<Unit, Identity<SyntaxNode, NumericId>>(_ =>
+            Identity<SyntaxNode, NumericId>.NewIdentity(NumericIdModule.ofCounter(++counter)));
 
-        var files = new List<AspecGeneratedFile>();
         var safeProjId = SanitizeIdentifier(projectName);
+        var files = new List<AspecGeneratedFile>
+        {
+            BuildProjectFile(alphabet, nextId, safeProjId, projExt, rootNamespace),
+        };
 
-        // 1. <projectName>.asproj
-        var projContent = new StringBuilder()
-            .AppendLine($"module project {safeProjId}")
-            .AppendLine($"namespace {rootNamespace}")
-            .AppendLine()
-            .AppendLine("source_roots = [ \".\" ]")
-            .ToString();
-        files.Add(new AspecGeneratedFile($"{safeProjId}.asproj", projContent));
-
-        // 2. layers/<family>.as
         var allLayerIds = new List<LayerId>();
         var importedUnits = new List<string>();
 
         foreach (var famGroup in families)
         {
-            var famSlug = SanitizeIdentifier(famGroup.Key);
-            var unitName = $"{safeProjId}.layers.{famSlug}";
             var famNs = $"{rootNamespace}.Layers.{famGroup.Key}";
             importedUnits.Add(famNs);
-
-            var distinctLayers = famGroup
-                .GroupBy(x => x.LayerId)
-                .OrderBy(g => g.Key.Value, StringComparer.OrdinalIgnoreCase)
-                .ToArray();
-
-            var sb = new StringBuilder();
-            sb.AppendLine($"/// Слой семейства {famGroup.Key} (сгенерировано reverse из решения).");
-            sb.AppendLine($"module architecture {unitName}");
-            sb.AppendLine($"namespace {famNs}");
-            sb.AppendLine();
-            sb.AppendLine("layers");
-            sb.AppendLine("    with");
-            sb.AppendLine("        kind = assembly");
-            sb.AppendLine("    end with");
-            sb.AppendLine();
-            sb.AppendLine("    | id | pattern |");
-
-            foreach (var layerGrp in distinctLayers)
-            {
-                var lid = layerGrp.Key;
-                allLayerIds.Add(lid);
-                var patterns = string.Join(", ", layerGrp.Select(x => x.Pattern).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(p => p, StringComparer.OrdinalIgnoreCase));
-                sb.AppendLine($"    | {lid.Value} | {patterns} |");
-            }
-
-            sb.AppendLine("end layers");
-            sb.AppendLine();
-            sb.AppendLine("end architecture");
-
-            files.Add(new AspecGeneratedFile($"layers/{famSlug}.as", sb.ToString()));
+            files.Add(BuildLayerFile(alphabet, nextId, safeProjId, unitExt, archKind, famNs, famGroup, allLayerIds));
         }
 
-        // 3. boundaries.as (external UI & FS IO boundaries)
-        var boundariesUnit = $"{safeProjId}.boundaries";
         var boundariesNs = $"{rootNamespace}.Boundaries";
         importedUnits.Add(boundariesNs);
-        var boundariesText = new StringBuilder()
-            .AppendLine("/// Внешние границы и запрещённые системные API.")
-            .AppendLine($"module architecture {boundariesUnit}")
-            .AppendLine($"namespace {boundariesNs}")
-            .AppendLine()
-            .AppendLine("layers")
-            .AppendLine("    | id        | kind     | pattern                                                         |")
-            .AppendLine("    | ui_extern | external | Microsoft.AspNetCore.Components.*, Avalonia.*, System.Windows.* |")
-            .AppendLine("    | fs_io     | api      | System.IO.File, System.IO.Directory                             |")
-            .AppendLine("end layers")
-            .AppendLine()
-            .AppendLine("end architecture")
-            .ToString();
-        files.Add(new AspecGeneratedFile("boundaries.as", boundariesText));
+        files.Add(BuildBoundariesFile(alphabet, nextId, safeProjId, unitExt, archKind, boundariesNs));
+        files.Add(BuildTopologyFile(alphabet, nextId, safeProjId, unitExt, systemKind, importKind, rootNamespace, importedUnits, layerEdges, allLayerIds));
 
-        // 4. topology.as (entry unit with imports, actual allow edges and no_cycles)
-        var topoSb = new StringBuilder();
-        topoSb.AppendLine("/// Топология зависимостей (снята reverse из .slnx).");
-        topoSb.AppendLine($"module system {safeProjId}.topology");
-        topoSb.AppendLine($"namespace {rootNamespace}");
-        topoSb.AppendLine();
+        return new AspecProjectPlan(safeProjId, rootNamespace, files);
+    }
+
+    private static AspecGeneratedFile BuildProjectFile(
+        LanguageAlphabet alphabet,
+        FSharpFunc<Unit, Identity<SyntaxNode, NumericId>> nextId,
+        string safeProjId,
+        string projExt,
+        string rootNamespace)
+    {
+        var mod = AstPrinter.synthesizeModule(
+            alphabet,
+            nextId,
+            "project",
+            safeProjId,
+            [
+                AstPrinter.synthesizeNamespace(alphabet, nextId, rootNamespace),
+                AstPrinter.synthesizeBlankLine(nextId),
+                AstPrinter.synthesizeBracketListProperty(nextId, "source_roots", ["."], quoteItems: true),
+            ]);
+        return new AspecGeneratedFile($"{safeProjId}{projExt}", PrintUnit(nextId, mod));
+    }
+
+    private static AspecGeneratedFile BuildLayerFile(
+        LanguageAlphabet alphabet,
+        FSharpFunc<Unit, Identity<SyntaxNode, NumericId>> nextId,
+        string safeProjId,
+        string unitExt,
+        string archKind,
+        string famNs,
+        IGrouping<string, (string Family, LayerId LayerId, string Pattern)> famGroup,
+        List<LayerId> allLayerIds)
+    {
+        var famSlug = SanitizeIdentifier(famGroup.Key);
+        var unitName = $"{safeProjId}.layers.{famSlug}";
+        string[] headers = ["id", "pattern"];
+
+        var layerMembers = new List<SurfaceAstNode>
+        {
+            AstPrinter.synthesizeBlock(
+                alphabet,
+                nextId,
+                BlockOpener.NewAnonymous("with"),
+                [AstPrinter.synthesizeIdentProperty(nextId, "kind", "assembly")],
+                includeEnd: true),
+            AstPrinter.synthesizeBlankLine(nextId),
+            AstPrinter.synthesizeTableHeader(nextId, headers),
+        };
+
+        foreach (var layerGrp in famGroup.GroupBy(x => x.LayerId).OrderBy(g => g.Key.Value, StringComparer.OrdinalIgnoreCase))
+        {
+            allLayerIds.Add(layerGrp.Key);
+            var patterns = string.Join(
+                ", ",
+                layerGrp.Select(x => x.Pattern)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(p => p, StringComparer.OrdinalIgnoreCase));
+            layerMembers.Add(AstPrinter.synthesizeTableRow(nextId, headers, [layerGrp.Key.Value, patterns]));
+        }
+
+        var layersBlock = AstPrinter.synthesizeBlock(
+            alphabet,
+            nextId,
+            BlockOpener.NewAnonymous("layers"),
+            [.. layerMembers],
+            includeEnd: true);
+
+        var mod = AstPrinter.synthesizeModule(
+            alphabet,
+            nextId,
+            archKind,
+            unitName,
+            [
+                AstPrinter.synthesizeNamespace(alphabet, nextId, famNs),
+                AstPrinter.synthesizeBlankLine(nextId),
+                layersBlock,
+                AstPrinter.synthesizeEndBlock(alphabet, nextId, archKind, FSharpOption<string>.None),
+            ]);
+
+        return new AspecGeneratedFile(
+            $"layers/{famSlug}{unitExt}",
+            PrintUnit(nextId, AstPrinter.synthesizeDocComment(nextId, $"Слой семейства {famGroup.Key} (сгенерировано reverse из решения)."), mod));
+    }
+
+    private static AspecGeneratedFile BuildBoundariesFile(
+        LanguageAlphabet alphabet,
+        FSharpFunc<Unit, Identity<SyntaxNode, NumericId>> nextId,
+        string safeProjId,
+        string unitExt,
+        string archKind,
+        string boundariesNs)
+    {
+        string[] headers = ["id", "kind", "pattern"];
+        var block = AstPrinter.synthesizeBlock(
+            alphabet,
+            nextId,
+            BlockOpener.NewAnonymous("layers"),
+            [
+                AstPrinter.synthesizeTableHeader(nextId, headers),
+                AstPrinter.synthesizeTableRow(nextId, headers, ["ui_extern", "external", "Microsoft.AspNetCore.Components.*, Avalonia.*, System.Windows.*"]),
+                AstPrinter.synthesizeTableRow(nextId, headers, ["fs_io", "api", "System.IO.File, System.IO.Directory"]),
+            ],
+            includeEnd: true);
+
+        var mod = AstPrinter.synthesizeModule(
+            alphabet,
+            nextId,
+            archKind,
+            $"{safeProjId}.boundaries",
+            [
+                AstPrinter.synthesizeNamespace(alphabet, nextId, boundariesNs),
+                AstPrinter.synthesizeBlankLine(nextId),
+                block,
+                AstPrinter.synthesizeEndBlock(alphabet, nextId, archKind, FSharpOption<string>.None),
+            ]);
+
+        return new AspecGeneratedFile(
+            $"boundaries{unitExt}",
+            PrintUnit(nextId, AstPrinter.synthesizeDocComment(nextId, "Внешние границы и запрещённые системные API."), mod));
+    }
+
+    private static AspecGeneratedFile BuildTopologyFile(
+        LanguageAlphabet alphabet,
+        FSharpFunc<Unit, Identity<SyntaxNode, NumericId>> nextId,
+        string safeProjId,
+        string unitExt,
+        string systemKind,
+        string importKind,
+        string rootNamespace,
+        IReadOnlyList<string> importedUnits,
+        HashSet<(LayerId From, LayerId To)> layerEdges,
+        IReadOnlyList<LayerId> allLayerIds)
+    {
+        var members = new List<SurfaceAstNode>
+        {
+            AstPrinter.synthesizeNamespace(alphabet, nextId, rootNamespace),
+        };
         foreach (var impNs in importedUnits)
-            topoSb.AppendLine($"import architectures from {impNs}");
-        topoSb.AppendLine();
+            members.Add(AstPrinter.synthesizeImport(alphabet, nextId, FSharpOption<string>.Some(importKind), impNs, FSharpOption<string>.None));
+        members.Add(AstPrinter.synthesizeBlankLine(nextId));
 
         if (layerEdges.Count > 0)
         {
-            topoSb.AppendLine("allow");
-            foreach (var (from, to) in layerEdges
-                         .OrderBy(e => e.From.Value, StringComparer.OrdinalIgnoreCase)
-                         .ThenBy(e => e.To.Value, StringComparer.OrdinalIgnoreCase))
-            {
-                topoSb.AppendLine($"    {from.Value} -> {to.Value}");
-            }
-            topoSb.AppendLine("end allow");
-            topoSb.AppendLine();
+            var flows = layerEdges
+                .OrderBy(e => e.From.Value, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(e => e.To.Value, StringComparer.OrdinalIgnoreCase)
+                .Select(e => AstPrinter.synthesizeFlowLink(alphabet, nextId, e.From.Value, e.To.Value))
+                .ToArray();
+            members.Add(AstPrinter.synthesizeBlock(alphabet, nextId, BlockOpener.NewAnonymous("allow"), flows, includeEnd: true));
         }
 
         if (allLayerIds.Count > 0)
         {
-            var cycleList = string.Join(", ", allLayerIds.Select(l => l.Value).Distinct(StringComparer.OrdinalIgnoreCase));
-            topoSb.AppendLine("invariants");
-            topoSb.AppendLine("    default = allow");
-            topoSb.AppendLine($"    no_cycles = [{cycleList}]");
-            topoSb.AppendLine("end invariants");
-            topoSb.AppendLine();
+            var cycleItems = allLayerIds.Select(l => l.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            members.Add(AstPrinter.synthesizeBlock(
+                alphabet,
+                nextId,
+                BlockOpener.NewAnonymous("invariants"),
+                [
+                    AstPrinter.synthesizeIdentProperty(nextId, "default", "allow"),
+                    AstPrinter.synthesizeBracketListProperty(nextId, "no_cycles", cycleItems, quoteItems: false),
+                ],
+                includeEnd: true));
         }
 
-        topoSb.AppendLine("end system");
-        files.Add(new AspecGeneratedFile("topology.as", topoSb.ToString()));
+        members.Add(AstPrinter.synthesizeEndBlock(alphabet, nextId, systemKind, FSharpOption<string>.None));
+        var mod = AstPrinter.synthesizeModule(alphabet, nextId, systemKind, $"{safeProjId}.topology", [.. members]);
 
-        return new AspecProjectPlan(safeProjId, rootNamespace, files);
+        return new AspecGeneratedFile(
+            $"topology{unitExt}",
+            PrintUnit(nextId, AstPrinter.synthesizeDocComment(nextId, "Топология зависимостей (снята reverse из .slnx)."), mod));
     }
+
+    private static string PrintUnit(
+        FSharpFunc<Unit, Identity<SyntaxNode, NumericId>> nextId,
+        params SurfaceAstNode[] members) =>
+        AstPrinter.print(AstPrinter.synthesizeCompilationUnit(nextId, members), FormatOptionsModule.defaultOptions);
+
+    private static HashSet<(LayerId From, LayerId To)> CollectLayerEdges(
+        IReadOnlyList<ReverseProjectEdge> edges,
+        Dictionary<string, (string Family, LayerId LayerId, string Pattern)> layerByProject)
+    {
+        var layerEdges = new HashSet<(LayerId From, LayerId To)>();
+        foreach (var edge in edges)
+        {
+            if (layerByProject.TryGetValue(edge.FromProject, out var fromInfo)
+                && layerByProject.TryGetValue(edge.ToProject, out var toInfo)
+                && !fromInfo.LayerId.Equals(toInfo.LayerId))
+            {
+                layerEdges.Add((fromInfo.LayerId, toInfo.LayerId));
+            }
+        }
+        return layerEdges;
+    }
+
+    private static string ResolveFirstExtension(Microsoft.FSharp.Collections.FSharpList<string> exts, string fallback)
+    {
+        var head = exts.FirstOrDefault(e => !string.IsNullOrWhiteSpace(e));
+        if (string.IsNullOrWhiteSpace(head))
+            return fallback;
+        var trimmed = head.Trim();
+        return trimmed.StartsWith('.') ? trimmed : "." + trimmed;
+    }
+
+    private static (string ArchKind, string ImportKind) ResolveConsumerUnitKinds(LanguageAlphabet alphabet)
+    {
+        foreach (var entry in alphabet.Units.Entries)
+        {
+            if (entry.Role == UnitManifestRole.Consumer
+                && entry.ImportKeyword is { } impOpt
+                && FSharpOption<string>.get_IsSome(impOpt)
+                && !string.IsNullOrWhiteSpace(impOpt.Value))
+            {
+                return (entry.UnitKeyword, impOpt.Value);
+            }
+        }
+
+        foreach (var entry in alphabet.Units.Entries)
+        {
+            if (entry.ImportKeyword is { } impOpt
+                && FSharpOption<string>.get_IsSome(impOpt)
+                && !string.IsNullOrWhiteSpace(impOpt.Value))
+            {
+                return (entry.UnitKeyword, impOpt.Value);
+            }
+        }
+
+        return ("architecture", "architectures");
+    }
+
+    private static string ResolveRootUnitKind(LanguageAlphabet alphabet) =>
+        alphabet.Units.Entries.FirstOrDefault(e => e.Role == UnitManifestRole.Root)?.UnitKeyword ?? "system";
 
     private static bool IsUnderSourceTree(string relPath)
     {
@@ -195,7 +339,6 @@ public sealed class AspecReversePlanner : IAspecReversePlanner
             .Select(n => n.Split('.', StringSplitOptions.RemoveEmptyEntries))
             .Where(parts => parts.Length >= 3)
             .ToArray();
-
         if (splitNames.Length == 0)
             return "";
 
@@ -226,11 +369,12 @@ public sealed class AspecReversePlanner : IAspecReversePlanner
         {
             var sub = parts[1];
             var layerName = SanitizeIdentifier($"{family}_{sub}");
-            var pattern = $"{commonPrefix}{family}.{sub}*";
+            var baseName = $"{commonPrefix}{family}.{sub}";
+            var pattern = parts.Length == 2 ? baseName : $"{baseName}.*";
             return (family, new LayerId(layerName), pattern);
         }
 
-        return (family, new LayerId(SanitizeIdentifier(family)), $"{commonPrefix}{family}*");
+        return (family, new LayerId(SanitizeIdentifier(family)), $"{commonPrefix}{family}");
     }
 
     private static string SanitizeIdentifier(string raw)

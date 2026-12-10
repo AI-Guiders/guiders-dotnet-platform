@@ -116,8 +116,9 @@ public sealed class ArchitectureOracleApp(
         var projectName = opts.Get("--name") ?? Path.GetFileNameWithoutExtension(slnxPath);
         var rootNs = opts.Get("--namespace") ?? projectName;
 
+        var alphabet = compiler.LoadLanguage(opts.LangPath);
         var snapshot = topologySource.Load(slnxPath);
-        var plan = reversePlanner.BuildFromSolution(projectName, rootNs, snapshot.Projects, snapshot.Edges);
+        var plan = reversePlanner.BuildFromSolution(alphabet, projectName, rootNs, snapshot.Projects, snapshot.Edges);
 
         foreach (var file in plan.Files)
         {

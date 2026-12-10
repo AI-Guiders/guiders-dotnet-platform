@@ -21,7 +21,8 @@ public sealed class AspecWorkflowTests(ArchitectureOracleFixture fixture)
             new ReverseProjectEdge("Sample.Tests", "Sample.Execution.Host"),
         };
 
-        var plan = fixture.ReversePlanner.BuildFromSolution("sample_app", "Sample.Arch", projects, edges);
+        var alphabet = fixture.Compiler.LoadLanguage();
+        var plan = fixture.ReversePlanner.BuildFromSolution(alphabet, "sample_app", "Sample.Arch", projects, edges);
         Assert.Contains(plan.Files, f => f.RelativePath == "sample_app.asproj");
         Assert.Contains(plan.Files, f => f.RelativePath == "topology.as");
         Assert.Contains(plan.Files, f => f.RelativePath == "boundaries.as");
