@@ -7,6 +7,7 @@ using AIGuiders.Platform.Execution.LanguageIntelligence.Relations;
 using AIGuiders.Platform.Modeling.Language.Parse;
 using AIGuiders.Platform.Modeling.Language.Parse.Document;
 using AIGuiders.Platform.Modeling.Language.Parse.Project;
+using AIGuiders.Platform.Tools.ArchitectureOracle.DataAcquisition;
 using Xunit;
 
 namespace AIGuiders.Platform.Tests;
@@ -496,6 +497,65 @@ public sealed class ArchitectureOracleTests
             Assert.Contains(spec.Layers, l => l.Id == new LayerId("execution_host"));
             Assert.Contains(spec.AllowRules, r => r.From == new LayerId("execution_host") && r.To == new LayerId("core_identity"));
             Assert.DoesNotContain(spec.Layers, l => l.Id.Value.Contains("tests", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            if (Directory.Exists(tmpDir))
+                Directory.Delete(tmpDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Aspec_scaffold_generates_slnx_and_projects_that_verify_cleanly_under_roslyn()
+    {
+        const string specText = """
+            module architecture greenfield_app
+            namespace Greenfield.App
+
+            layers
+                with
+                    kind = assembly
+                end with
+
+                | id        | pattern                  |
+                | core      | Greenfield.App.Core      |
+                | execution | Greenfield.App.Execution |
+            end layers
+
+            allow
+                execution -> core
+            end allow
+
+            forbid
+                core -> execution
+            end forbid
+
+            invariants
+                strict_allow = true
+                no_cycles = [core, execution]
+            end invariants
+
+            end architecture
+            """;
+
+        var spec = LoadInlineSpec(specText);
+        Assert.False(spec.HasErrors);
+
+        var plan = AspecScaffoldPlanner.BuildFromSpec(spec, new ScaffoldOptions("GreenfieldApp", "net11.0"));
+        var tmpDir = Path.Combine(Path.GetTempPath(), "aspec-scaffold-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var summary = DotNetScaffoldDal.Execute(plan, tmpDir);
+            Assert.True(File.Exists(summary.SolutionPath));
+            Assert.Equal(2, summary.ProjectsCreated);
+            Assert.Equal(1, summary.ReferencesAdded);
+
+            var report = new RoslynEngine().Verify(
+                spec,
+                new ArchitectureEngineOptions([], RepoRoot: tmpDir, SolutionPath: summary.SolutionPath));
+
+            Assert.True(report.Passed, string.Join(Environment.NewLine, report.Results.Where(r => !r.Passed).SelectMany(r => r.Violations.Select(v => v.Format()))));
+            Assert.Equal(2, report.LoadedAssemblyCount);
         }
         finally
         {

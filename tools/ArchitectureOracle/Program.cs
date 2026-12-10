@@ -4,6 +4,7 @@ using AIGuiders.Platform.Execution.Architecture.Engines.Roslyn;
 using AIGuiders.Platform.Execution.Architecture.Render;
 using AIGuiders.Platform.Execution.Ide.Session;
 using AIGuiders.Platform.Modeling.Ide.Session;
+using AIGuiders.Platform.Tools.ArchitectureOracle.DataAcquisition;
 
 namespace AIGuiders.Platform.Tools.ArchitectureOracle;
 
@@ -30,6 +31,7 @@ static class Program
                 "verify" => RunVerify(opts, registry),
                 "graph" => RunGraph(opts, registry),
                 "reverse" => RunReverse(opts),
+                "scaffold" => RunScaffold(opts),
                 var cmd => Unknown(cmd),
             };
         }
@@ -151,6 +153,25 @@ static class Program
         return 0;
     }
 
+    private static int RunScaffold(CliOptions opts)
+    {
+        var spec = CompileSpecOrFail(opts);
+        if (spec is null)
+            return 1;
+
+        var outDir = Path.GetFullPath(opts.Require("--out"));
+        var tfm = opts.Get("--tfm") ?? "net11.0";
+        var solName = opts.Get("--name");
+        var overwrite = opts.HasFlag("--overwrite");
+
+        var plan = AspecScaffoldPlanner.BuildFromSpec(spec, new ScaffoldOptions(solName, tfm));
+        var summary = DotNetScaffoldDal.Execute(plan, outDir, overwrite);
+
+        Console.WriteLine(
+            $"OK scaffold {plan.SolutionRelativePath} -> {outDir} (projects={summary.ProjectsCreated}, references={summary.ReferencesAdded})");
+        return 0;
+    }
+
     private static void EnsureDir(string filePath)
     {
         var dir = Path.GetDirectoryName(Path.GetFullPath(filePath));
@@ -200,8 +221,9 @@ static class Program
         Console.WriteLine("architecture-oracle — CompilerPipeline -> Kernel -> RenderPipeline (GUIDERS-ADR-0070 / 0071)");
         Console.WriteLine("  check  --spec <file.arch> [--lang <architecture.lang>]");
         Console.WriteLine("  verify --spec <file.arch> (--root <repoRoot> | --solution <slnx|sln> | --assemblies <dir>) [--engine archunitnet|roslyn|all] [--focus <from->to>] [--all-anchors] [--emit elk|abeta] [--out <file>]");
-        Console.WriteLine("  graph   --spec <file.as|file.asproj> [--fmt elk|abeta] [--actual --root <repoRoot> [--engine archunitnet|roslyn] [--all]] [--out <file>]");
-        Console.WriteLine("  reverse --slnx <path.slnx> --out <dir> [--name <projectName>] [--namespace <Ns>]");
+        Console.WriteLine("  graph    --spec <file.as|file.asproj> [--fmt elk|abeta] [--actual --root <repoRoot> [--engine archunitnet|roslyn] [--all]] [--out <file>]");
+        Console.WriteLine("  reverse  --slnx <path.slnx> --out <dir> [--name <projectName>] [--namespace <Ns>]");
+        Console.WriteLine("  scaffold --spec <file.as|file.asproj> --out <dir> [--name <Solution>] [--tfm net11.0] [--overwrite]");
     }
 
     private sealed record CliOptions(
@@ -213,6 +235,7 @@ static class Program
         public string? EmitFormat => Get("--emit");
         public string? OutPath => Get("--out");
         public bool Actual => Flags.Contains("--actual");
+        public bool HasFlag(string flag) => Flags.Contains(flag);
 
         public string Require(string flag) =>
             Get(flag) ?? throw new ArgumentException($"Missing required option {flag}.");
@@ -273,7 +296,7 @@ static class Program
             for (var i = 1; i < args.Length; i++)
             {
                 var tok = args[i];
-                if (tok is "--actual" or "--all" or "--all-anchors")
+                if (tok is "--actual" or "--all" or "--all-anchors" or "--overwrite")
                 {
                     flags.Add(tok);
                 }
