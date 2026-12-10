@@ -73,6 +73,10 @@
     <Project Path="src/AIGuiders.Platform.Execution.Documentation.LinkCheck/AIGuiders.Platform.Execution.Documentation.LinkCheck.csproj" />
     <Project Path="src/AIGuiders.Platform.Execution.Documentation.LinkMutate/AIGuiders.Platform.Execution.Documentation.LinkMutate.csproj" />
     <Project Path="src/AIGuiders.Platform.Execution.Documentation.Reports/AIGuiders.Platform.Execution.Documentation.Reports.csproj" />
+    <Project Path="src/AIGuiders.Platform.Execution.Architecture/AIGuiders.Platform.Execution.Architecture.csproj" />
+    <Project Path="src/AIGuiders.Platform.Execution.Architecture.Render/AIGuiders.Platform.Execution.Architecture.Render.csproj" />
+    <Project Path="src/AIGuiders.Platform.Execution.Architecture.Engines.ArchUnitNet/AIGuiders.Platform.Execution.Architecture.Engines.ArchUnitNet.csproj" />
+    <Project Path="src/AIGuiders.Platform.Execution.Architecture.Engines.Roslyn/AIGuiders.Platform.Execution.Architecture.Engines.Roslyn.csproj" />
     <Project Path="src/AIGuiders.Platform.InputNotation.All/AIGuiders.Platform.InputNotation.All.csproj" />
     <Project Path="src/AIGuiders.Platform.InputNotation.Emacs/AIGuiders.Platform.InputNotation.Emacs.csproj" />
     <Project Path="src/AIGuiders.Platform.InputNotation.KeyGesture/AIGuiders.Platform.InputNotation.KeyGesture.csproj" />

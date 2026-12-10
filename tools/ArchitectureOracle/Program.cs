@@ -1,4 +1,7 @@
-using System.Text;
+using AIGuiders.Platform.Execution.Architecture;
+using AIGuiders.Platform.Execution.Architecture.Engines.ArchUnitNet;
+using AIGuiders.Platform.Execution.Architecture.Engines.Roslyn;
+using AIGuiders.Platform.Execution.Architecture.Render;
 
 namespace AIGuiders.Platform.Tools.ArchitectureOracle;
 
@@ -14,12 +17,16 @@ static class Program
 
         try
         {
+            var registry = new ArchitectureEngineRegistry()
+                .Register(new ArchUnitNetEngine())
+                .Register(new RoslynEngine());
+
             var opts = CliOptions.Parse(args);
             return args[0] switch
             {
                 "check" => RunCheck(opts),
-                "verify" => RunVerify(opts),
-                "graph" => RunGraph(opts),
+                "verify" => RunVerify(opts, registry),
+                "graph" => RunGraph(opts, registry),
                 var cmd => Unknown(cmd),
             };
         }
@@ -41,13 +48,15 @@ static class Program
         return 0;
     }
 
-    private static int RunVerify(CliOptions opts)
+    private static int RunVerify(CliOptions opts, ArchitectureEngineRegistry registry)
     {
         var spec = CompileSpecOrFail(opts);
         if (spec is null)
             return 1;
 
-        var reports = ArchitectureKernel.Verify(spec, opts.ToKernelRequest());
+        var request = opts.ToKernelRequest(registry);
+        var reports = ArchitectureKernel.Verify(spec, registry, request);
+
         foreach (var report in reports)
         {
             Console.WriteLine($"Engine={report.EngineName} Assemblies={report.LoadedAssemblyCount} Types={report.LoadedTypeCount}");
@@ -73,14 +82,14 @@ static class Program
         return reports.All(r => r.Passed) ? 0 : 1;
     }
 
-    private static int RunGraph(CliOptions opts)
+    private static int RunGraph(CliOptions opts, ArchitectureEngineRegistry registry)
     {
         var spec = CompileSpecOrFail(opts);
         if (spec is null)
             return 1;
 
         var scene = opts.Actual
-            ? ArchitectureKernel.BuildActualScene(spec, opts.ToKernelRequest())
+            ? ArchitectureKernel.BuildActualScene(spec, registry, opts.ToKernelRequest(registry))
             : ArchitectureKernel.BuildDeclaredScene(spec);
 
         if (scene.IsAllClear)
@@ -154,9 +163,30 @@ static class Program
         public string? Get(string flag) =>
             Values.TryGetValue(flag, out var v) ? v : null;
 
-        public ArchitectureKernelRequest ToKernelRequest()
+        public ArchitectureKernelRequest ToKernelRequest(ArchitectureEngineRegistry registry)
         {
             var engineRaw = Get("--engine") ?? "archunitnet";
+            var root = Get("--root");
+            var solution = Get("--solution");
+            var assembliesDir = Get("--assemblies");
+            var config = Get("--configuration");
+
+            var resolvedEngines = registry.Resolve([engineRaw]);
+            IReadOnlyList<string> assemblyPaths = [];
+            if (resolvedEngines.Any(e => e.RequiresCompiledAssemblies))
+            {
+                assemblyPaths =
+                    !string.IsNullOrWhiteSpace(assembliesDir)
+                        ? AssemblyDiscovery.DiscoverFromDirectory(assembliesDir)
+                        : !string.IsNullOrWhiteSpace(root)
+                            ? AssemblyDiscovery.DiscoverFromRepoRoot(root, config)
+                            : throw new ArgumentException("Either --root <repoRoot> or --assemblies <dir> is required.");
+            }
+            else if (string.IsNullOrWhiteSpace(root) && string.IsNullOrWhiteSpace(solution))
+            {
+                throw new ArgumentException("--root <repoRoot> or --solution <slnx|sln> is required for roslyn engine.");
+            }
+
             var focusRaw = Get("--focus");
             (LayerId From, LayerId To)? focus = null;
             if (!string.IsNullOrWhiteSpace(focusRaw))
@@ -169,10 +199,10 @@ static class Program
 
             return new ArchitectureKernelRequest(
                 Engines: [engineRaw],
-                RepoRoot: Get("--root"),
-                SolutionPath: Get("--solution"),
-                AssembliesDir: Get("--assemblies"),
-                Configuration: Get("--configuration"),
+                AssemblyPaths: assemblyPaths,
+                RepoRoot: root,
+                SolutionPath: solution,
+                Configuration: config,
                 FocusEdge: focus,
                 AllAnchors: Flags.Contains("--all-anchors"),
                 IncludeAllowed: Flags.Contains("--all"));

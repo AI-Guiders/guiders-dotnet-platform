@@ -3,18 +3,14 @@
     <OutputType>Exe</OutputType>
     <RootNamespace>AIGuiders.Platform.Tools.ArchitectureOracle</RootNamespace>
     <AssemblyName>architecture-oracle</AssemblyName>
-    <Description>Declarative architecture spec compiler and verification oracle (GUIDERS-ADR-0070).</Description>
+    <Description>Declarative architecture spec CLI oracle (GUIDERS-ADR-0070 / 0071).</Description>
     <IsPackable>false</IsPackable>
-    <UseGuidersModelingLanguageParse>true</UseGuidersModelingLanguageParse>
   </PropertyGroup>
-  <Import Project="..\..\eng\Guiders.Modeling.props" />
   <ItemGroup>
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.3.0" />
-    <PackageReference Include="TngTech.ArchUnitNET" Version="0.13.5" />
-  </ItemGroup>
-  <ItemGroup>
-    <ProjectReference Include="..\..\src\AIGuiders.Platform.Execution.Ide.Session\AIGuiders.Platform.Execution.Ide.Session.csproj" />
-    <ProjectReference Include="..\..\src\AIGuiders.Platform.Execution.Language.CSharp.Relations\AIGuiders.Platform.Execution.Language.CSharp.Relations.csproj" />
+    <ProjectReference Include="..\..\src\AIGuiders.Platform.Execution.Architecture\AIGuiders.Platform.Execution.Architecture.csproj" />
+    <ProjectReference Include="..\..\src\AIGuiders.Platform.Execution.Architecture.Render\AIGuiders.Platform.Execution.Architecture.Render.csproj" />
+    <ProjectReference Include="..\..\src\AIGuiders.Platform.Execution.Architecture.Engines.ArchUnitNet\AIGuiders.Platform.Execution.Architecture.Engines.ArchUnitNet.csproj" />
+    <ProjectReference Include="..\..\src\AIGuiders.Platform.Execution.Architecture.Engines.Roslyn\AIGuiders.Platform.Execution.Architecture.Engines.Roslyn.csproj" />
   </ItemGroup>
   <ItemGroup>
     <None Include="specs\**\*" CopyToOutputDirectory="PreserveNewest" />

@@ -15,7 +15,9 @@ using Microsoft.FSharp.Collections;
 using Microsoft.FSharp.Core;
 using GdlDotNet = AIGuiders.Platform.Modeling.Ide.Session.DotNetLanguage;
 
-namespace AIGuiders.Platform.Tools.ArchitectureOracle;
+using AIGuiders.Platform.Execution.Architecture;
+
+namespace AIGuiders.Platform.Execution.Architecture.Engines.Roslyn;
 
 public sealed record RoslynSourceFile(
     string Path,
@@ -335,22 +337,35 @@ public sealed class RoslynEngine : IArchitectureEngine
 
     public string Name => "roslyn";
 
-    public IReadOnlyList<ActualLayerEdge> DiscoverActualEdges(ArchitectureSpec spec, ArchitectureEngineOptions options)
+    public IReadOnlyList<ActualLayerEdge> DiscoverActualEdges(ArchitectureSpec spec, ArchitectureEngineOptions options) =>
+        DiscoverActualEdges(spec, options, inlineProjects: null);
+
+    public IReadOnlyList<ActualLayerEdge> DiscoverActualEdges(
+        ArchitectureSpec spec,
+        ArchitectureEngineOptions options,
+        IReadOnlyList<RoslynSourceProject>? inlineProjects)
     {
-        var projects = ResolveProjects(options);
+        var projects = inlineProjects is { Count: > 0 } ? inlineProjects : ResolveProjects(options);
         if (projects.Count == 0)
             return [];
 
+        var effectiveRoot = EffectiveRoot(options);
         var matrix = new LayerBitMatrix(spec);
-        var compiled = CompileProjects(projects, options.RepoRoot, shouldWalk: _ => true);
-        var index = BuildLayerInteractionIndex(matrix, compiled, options.RepoRoot, collectSamples: false, options);
+        var compiled = CompileProjects(projects, effectiveRoot, shouldWalk: _ => true);
+        var index = BuildLayerInteractionIndex(matrix, compiled, effectiveRoot, collectSamples: false, options);
 
         return index.BuildActualEdges(matrix);
     }
 
-    public EngineReport Verify(ArchitectureSpec spec, ArchitectureEngineOptions options)
+    public EngineReport Verify(ArchitectureSpec spec, ArchitectureEngineOptions options) =>
+        Verify(spec, options, inlineProjects: null);
+
+    public EngineReport Verify(
+        ArchitectureSpec spec,
+        ArchitectureEngineOptions options,
+        IReadOnlyList<RoslynSourceProject>? inlineProjects)
     {
-        var projects = ResolveProjects(options);
+        var projects = inlineProjects is { Count: > 0 } ? inlineProjects : ResolveProjects(options);
         if (projects.Count == 0)
         {
             return new EngineReport(
@@ -360,6 +375,7 @@ public sealed class RoslynEngine : IArchitectureEngine
                 [new ArchCheckResult("discover", null, null, false, false, "No C# projects found for Roslyn analysis (pass --root or --solution).", null, [])]);
         }
 
+        var effectiveRoot = EffectiveRoot(options);
         var matrix = new LayerBitMatrix(spec);
         var activeLayersMask = ComputeActiveFromMask(matrix, spec, options);
         var hasNamespaceActiveLayer = LayerBitMatrix.EnumerateBits(activeLayersMask)
@@ -367,7 +383,7 @@ public sealed class RoslynEngine : IArchitectureEngine
 
         var compiled = CompileProjects(
             projects,
-            options.RepoRoot,
+            effectiveRoot,
             shouldWalk: proj =>
             {
                 if (hasNamespaceActiveLayer)
@@ -381,7 +397,7 @@ public sealed class RoslynEngine : IArchitectureEngine
             });
 
         var totalTypes = compiled.Sum(c => c.DeclaredTypes.Count);
-        var index = BuildLayerInteractionIndex(matrix, compiled, options.RepoRoot, collectSamples: true, options);
+        var index = BuildLayerInteractionIndex(matrix, compiled, effectiveRoot, collectSamples: true, options);
         var results = new List<ArchCheckResult>();
 
         foreach (var forbid in spec.ForbidRules)
@@ -464,7 +480,7 @@ public sealed class RoslynEngine : IArchitectureEngine
             return false;
         foreach (var pat in layer.Patterns)
         {
-            if (ArchUnitNetEngine.MatchesGlob(pat, asmName))
+            if (LayerMatcher.MatchesGlob(pat, asmName))
                 return true;
         }
         return false;
@@ -764,12 +780,19 @@ public sealed class RoslynEngine : IArchitectureEngine
         }
     }
 
+    private static string? EffectiveRoot(ArchitectureEngineOptions options)
+    {
+        if (!string.IsNullOrWhiteSpace(options.RepoRoot))
+            return options.RepoRoot;
+        if (!string.IsNullOrWhiteSpace(options.SolutionPath))
+            return Path.GetDirectoryName(Path.GetFullPath(options.SolutionPath));
+        return null;
+    }
+
     private static IReadOnlyList<RoslynSourceProject> ResolveProjects(ArchitectureEngineOptions options) =>
-        options.InlineProjects is { Count: > 0 }
-            ? options.InlineProjects
-            : options.ProjectPaths is { Count: > 0 }
-                ? RoslynSessionLoader.LoadProjects(options.ProjectPaths, options.Configuration)
-                : RoslynSessionLoader.LoadFromSolutionOrRoot(options.SolutionPath, options.RepoRoot, options.Configuration);
+        options.ProjectPaths is { Count: > 0 }
+            ? RoslynSessionLoader.LoadProjects(options.ProjectPaths, options.Configuration)
+            : RoslynSessionLoader.LoadFromSolutionOrRoot(options.SolutionPath, options.RepoRoot, options.Configuration);
 
     private sealed record CompiledProject(
         RoslynSourceProject Project,
@@ -1222,39 +1245,61 @@ public sealed class RoslynEngine : IArchitectureEngine
             .Where(c => projectLayerMasks.TryGetValue(c.Project.EffectiveId, out var mask) && (mask & scopedMask) != 0)
             .ToArray();
 
-        var assemblyNames = scopedProjects
-            .Select(p => p.Project.AssemblyName)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        var edges = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var asm in assemblyNames)
-            edges[asm] = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var nameById = new Dictionary<ProjectId, string>();
+        var idByAsmName = new Dictionary<string, ProjectId>(StringComparer.OrdinalIgnoreCase);
+        var edges = new Dictionary<ProjectId, HashSet<ProjectId>>();
 
         foreach (var p in scopedProjects)
         {
-            var adj = edges[p.Project.AssemblyName];
-            foreach (var pr in p.Project.ProjectReferences)
+            var pid = p.Project.EffectiveId;
+            nameById[pid] = p.Project.AssemblyName;
+            idByAsmName[p.Project.AssemblyName] = pid;
+            edges[pid] = [];
+        }
+
+        foreach (var p in scopedProjects)
+        {
+            var fromId = p.Project.EffectiveId;
+            var adj = edges[fromId];
+
+            if (p.Project.ProjectReferenceIds is { Count: > 0 })
             {
-                if (!string.Equals(p.Project.AssemblyName, pr, StringComparison.OrdinalIgnoreCase)
-                    && assemblyNames.Contains(pr))
+                foreach (var targetId in p.Project.ProjectReferenceIds)
                 {
-                    adj.Add(pr);
+                    if (!targetId.Equals(fromId) && edges.ContainsKey(targetId))
+                        adj.Add(targetId);
+                }
+            }
+            else
+            {
+                foreach (var pr in p.Project.ProjectReferences)
+                {
+                    if (idByAsmName.TryGetValue(pr, out var targetId) && !targetId.Equals(fromId))
+                        adj.Add(targetId);
                 }
             }
 
             foreach (var dep in p.Dependencies)
             {
                 if (!string.IsNullOrWhiteSpace(dep.TargetAssembly)
-                    && !string.Equals(p.Project.AssemblyName, dep.TargetAssembly, StringComparison.OrdinalIgnoreCase)
-                    && assemblyNames.Contains(dep.TargetAssembly))
+                    && idByAsmName.TryGetValue(dep.TargetAssembly, out var targetId)
+                    && !targetId.Equals(fromId))
                 {
-                    adj.Add(dep.TargetAssembly);
+                    adj.Add(targetId);
                 }
             }
         }
 
-        var cycles = ArchUnitNetEngine.FindCycles(edges);
-        if (cycles.Count == 0)
+        var idOrder = Comparer<ProjectId>.Create((a, b) =>
+            StringComparer.OrdinalIgnoreCase.Compare(nameById[a], nameById[b]));
+        var cyclePaths = CycleDetector.FindCyclePaths(edges, idOrder);
+        var cycles = cyclePaths
+            .Select(path => string.Join(" -> ", path.Select(pid => nameById[pid])))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(20)
+            .ToArray();
+
+        if (cycles.Length == 0)
         {
             yield return new ArchCheckResult(
                 "no_cycles",
@@ -1262,7 +1307,7 @@ public sealed class RoslynEngine : IArchitectureEngine
                 null,
                 true,
                 false,
-                $"PASS no_cycles ({assemblyNames.Count} C# projects checked)",
+                $"PASS no_cycles ({edges.Count} C# projects checked)",
                 null,
                 []);
         }
@@ -1277,7 +1322,7 @@ public sealed class RoslynEngine : IArchitectureEngine
                 null,
                 false,
                 false,
-                $"FAIL no_cycles ({cycles.Count} cycle(s) found)",
+                $"FAIL no_cycles ({cycles.Length} cycle(s) found)",
                 null,
                 witnesses);
         }
@@ -1290,15 +1335,15 @@ public sealed class RoslynEngine : IArchitectureEngine
             switch (layer.Kind)
             {
                 case LayerKind.Assembly:
-                    if (ArchUnitNetEngine.MatchesGlob(pat, proj.Project.AssemblyName))
+                    if (LayerMatcher.MatchesGlob(pat, proj.Project.AssemblyName))
                         return true;
                     break;
                 case LayerKind.Namespace:
-                    if (ArchUnitNetEngine.MatchesNamespaceOrGlob(pat, proj.Project.RootNamespace))
+                    if (LayerMatcher.MatchesNamespaceOrGlob(pat, proj.Project.RootNamespace))
                         return true;
                     if (proj.DeclaredTypes.Any(t =>
                         t.ContainingNamespace is { IsGlobalNamespace: false } ns
-                        && ArchUnitNetEngine.MatchesNamespaceOrGlob(pat, ns.ToDisplayString())))
+                        && LayerMatcher.MatchesNamespaceOrGlob(pat, ns.ToDisplayString())))
                     {
                         return true;
                     }
@@ -1321,20 +1366,20 @@ public sealed class RoslynEngine : IArchitectureEngine
             switch (layer.Kind)
             {
                 case LayerKind.Assembly:
-                    if (!string.IsNullOrEmpty(targetAssembly) && ArchUnitNetEngine.MatchesGlob(pat, targetAssembly))
+                    if (!string.IsNullOrEmpty(targetAssembly) && LayerMatcher.MatchesGlob(pat, targetAssembly))
                         return true;
                     break;
                 case LayerKind.Namespace:
                 case LayerKind.External:
-                    if (!string.IsNullOrEmpty(targetNamespace) && ArchUnitNetEngine.MatchesNamespaceOrGlob(pat, targetNamespace))
+                    if (!string.IsNullOrEmpty(targetNamespace) && LayerMatcher.MatchesNamespaceOrGlob(pat, targetNamespace))
                         return true;
-                    if (!string.IsNullOrEmpty(targetAssembly) && ArchUnitNetEngine.MatchesGlob(pat, targetAssembly))
+                    if (!string.IsNullOrEmpty(targetAssembly) && LayerMatcher.MatchesGlob(pat, targetAssembly))
                         return true;
                     break;
                 case LayerKind.Api:
                     if (!isUsingDirective
                         && !string.IsNullOrEmpty(targetFullName)
-                        && ArchUnitNetEngine.MatchesNamespaceOrGlob(pat, targetFullName))
+                        && LayerMatcher.MatchesNamespaceOrGlob(pat, targetFullName))
                     {
                         return true;
                     }
@@ -1387,3 +1432,4 @@ public sealed class RoslynEngine : IArchitectureEngine
                 obj.IsUsing);
     }
 }
+

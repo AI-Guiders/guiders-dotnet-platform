@@ -1,9 +1,9 @@
+using System.IO.Enumeration;
 using AIGuiders.Platform.Modeling.LanguageIntelligence.Relations;
 using AIGuiders.Platform.Modeling.Notations.Bracket;
-using Microsoft.FSharp.Collections;
 using Microsoft.FSharp.Core;
 
-namespace AIGuiders.Platform.Tools.ArchitectureOracle;
+namespace AIGuiders.Platform.Execution.Architecture;
 
 public enum ActualEdgeStatus
 {
@@ -50,6 +50,35 @@ public sealed record ViolationWitness(
     public string Format() => $"{FormatAnchor()} -> {TargetSymbol}";
 }
 
+public sealed record ArchitectureEngineOptions(
+    IReadOnlyList<string> AssemblyPaths,
+    string? Configuration = null,
+    string? RepoRoot = null,
+    IReadOnlyList<string>? ProjectPaths = null,
+    string? SolutionPath = null,
+    (LayerId From, LayerId To)? FocusEdge = null,
+    bool AllAnchors = false);
+
+public sealed record ArchCheckResult(
+    string RuleId,
+    LayerId? From,
+    LayerId? To,
+    bool Passed,
+    bool Skipped,
+    string Summary,
+    string? DocComment,
+    IReadOnlyList<ViolationWitness> Violations);
+
+public sealed record EngineReport(
+    string EngineName,
+    int LoadedAssemblyCount,
+    int LoadedTypeCount,
+    IReadOnlyList<ArchCheckResult> Results)
+{
+    public bool Passed => Results.All(r => r.Passed || r.Skipped);
+    public int FailedCount => Results.Count(r => !r.Passed && !r.Skipped);
+}
+
 public sealed record ActualLayerEdge(
     LayerId From,
     LayerId To,
@@ -57,6 +86,14 @@ public sealed record ActualLayerEdge(
     IReadOnlyList<string> Projects)
 {
     public int ProjectCount => Projects.Count;
+}
+
+public interface IArchitectureEngine
+{
+    string Name { get; }
+    bool RequiresCompiledAssemblies => false;
+    EngineReport Verify(ArchitectureSpec spec, ArchitectureEngineOptions options);
+    IReadOnlyList<ActualLayerEdge> DiscoverActualEdges(ArchitectureSpec spec, ArchitectureEngineOptions options);
 }
 
 public sealed record SceneNode(
@@ -85,81 +122,148 @@ public sealed record ArchitectureScene(
 
 public sealed record ArchitectureKernelRequest(
     IReadOnlyList<string> Engines,
+    IReadOnlyList<string>? AssemblyPaths = null,
     string? RepoRoot = null,
     string? SolutionPath = null,
-    string? AssembliesDir = null,
     string? Configuration = null,
     (LayerId From, LayerId To)? FocusEdge = null,
     bool AllAnchors = false,
     bool IncludeAllowed = false);
 
-public static class ArchitectureKernel
+public sealed class ArchitectureEngineRegistry
 {
-    public static IArchitectureEngine CreateEngine(string name) =>
-        name.Trim().ToLowerInvariant() switch
-        {
-            "archunitnet" => new ArchUnitNetEngine(),
-            "roslyn" => new RoslynEngine(),
-            var other => throw new ArgumentException($"Unknown engine '{other}'. Supported: archunitnet | roslyn | all."),
-        };
+    private readonly Dictionary<string, IArchitectureEngine> _engines = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<IArchitectureEngine> _ordered = [];
 
-    public static IReadOnlyList<IArchitectureEngine> ResolveEngines(IReadOnlyList<string> engineNames)
+    public ArchitectureEngineRegistry Register(IArchitectureEngine engine)
     {
-        if (engineNames.Count == 0)
-            return [new ArchUnitNetEngine()];
+        ArgumentNullException.ThrowIfNull(engine);
+        if (!_engines.ContainsKey(engine.Name))
+            _ordered.Add(engine);
+        _engines[engine.Name] = engine;
+        return this;
+    }
+
+    public IReadOnlyList<IArchitectureEngine> Resolve(IReadOnlyList<string> names)
+    {
+        if (names.Count == 0)
+            return _ordered.Count > 0 ? [_ordered[0]] : throw new InvalidOperationException("No architecture engines registered.");
 
         var list = new List<IArchitectureEngine>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var raw in engineNames)
+        foreach (var raw in names)
         {
             var norm = raw.Trim().ToLowerInvariant();
             if (norm == "all")
             {
-                if (seen.Add("archunitnet")) list.Add(new ArchUnitNetEngine());
-                if (seen.Add("roslyn")) list.Add(new RoslynEngine());
+                foreach (var eng in _ordered)
+                {
+                    if (seen.Add(eng.Name))
+                        list.Add(eng);
+                }
             }
-            else if (seen.Add(norm))
+            else
             {
-                list.Add(CreateEngine(norm));
+                if (!_engines.TryGetValue(norm, out var eng))
+                    throw new ArgumentException($"Unknown engine '{norm}'. Registered: {string.Join(" | ", _engines.Keys)}.");
+                if (seen.Add(eng.Name))
+                    list.Add(eng);
             }
         }
 
         return list;
     }
+}
 
-    public static ArchitectureEngineOptions BuildEngineOptions(
-        IReadOnlyList<IArchitectureEngine> engines,
-        ArchitectureKernelRequest request)
+public static class LayerMatcher
+{
+    public static bool MatchesNamespaceOrGlob(string pattern, string target)
     {
-        IReadOnlyList<string> assemblyPaths = [];
-        if (engines.Any(e => e is ArchUnitNetEngine))
+        if (pattern.Contains('*') || pattern.Contains('?'))
+            return MatchesGlob(pattern, target);
+
+        return string.Equals(target, pattern, StringComparison.OrdinalIgnoreCase)
+            || target.StartsWith(pattern + ".", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool MatchesGlob(string pattern, string value) =>
+        FileSystemName.MatchesSimpleExpression(pattern.AsSpan(), value.AsSpan(), ignoreCase: true);
+}
+
+public static class CycleDetector
+{
+    public static IReadOnlyList<IReadOnlyList<TNode>> FindCyclePaths<TNode>(
+        IReadOnlyDictionary<TNode, HashSet<TNode>> graph,
+        IComparer<TNode> orderComparer)
+        where TNode : notnull
+    {
+        var state = new Dictionary<TNode, int>();
+        var stack = new List<TNode>();
+        var cycles = new List<IReadOnlyList<TNode>>();
+
+        void Dfs(TNode node)
         {
-            assemblyPaths =
-                !string.IsNullOrWhiteSpace(request.AssembliesDir)
-                    ? AssemblyDiscovery.DiscoverFromDirectory(request.AssembliesDir)
-                    : !string.IsNullOrWhiteSpace(request.RepoRoot)
-                        ? AssemblyDiscovery.DiscoverFromRepoRoot(request.RepoRoot, request.Configuration)
-                        : throw new ArgumentException("Either --root <repoRoot> or --assemblies <dir> is required.");
-        }
-        else if (string.IsNullOrWhiteSpace(request.RepoRoot) && string.IsNullOrWhiteSpace(request.SolutionPath))
-        {
-            throw new ArgumentException("--root <repoRoot> or --solution <slnx|sln> is required for roslyn engine.");
+            state[node] = 1;
+            stack.Add(node);
+
+            if (graph.TryGetValue(node, out var neighbors))
+            {
+                foreach (var next in neighbors.OrderBy(n => n, orderComparer))
+                {
+                    state.TryGetValue(next, out var s);
+                    if (s == 1)
+                    {
+                        var startIdx = stack.IndexOf(next);
+                        if (startIdx >= 0)
+                            cycles.Add([.. stack.Skip(startIdx), next]);
+                    }
+                    else if (s == 0)
+                    {
+                        Dfs(next);
+                    }
+                }
+            }
+
+            stack.RemoveAt(stack.Count - 1);
+            state[node] = 2;
         }
 
-        return new ArchitectureEngineOptions(
-            assemblyPaths,
+        foreach (var node in graph.Keys.OrderBy(k => k, orderComparer))
+        {
+            if (!state.ContainsKey(node))
+                Dfs(node);
+        }
+
+        return cycles;
+    }
+
+    public static List<string> FindCycles(Dictionary<string, HashSet<string>> graph) =>
+        FindCyclePaths(graph, StringComparer.OrdinalIgnoreCase)
+            .Select(p => string.Join(" -> ", p))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(20)
+            .ToList();
+}
+
+public static class ArchitectureKernel
+{
+    public static ArchitectureEngineOptions BuildEngineOptions(ArchitectureKernelRequest request) =>
+        new(
+            request.AssemblyPaths ?? [],
             request.Configuration,
             RepoRoot: request.RepoRoot,
             SolutionPath: request.SolutionPath,
             FocusEdge: request.FocusEdge,
             AllAnchors: request.AllAnchors);
-    }
 
-    public static IReadOnlyList<EngineReport> Verify(ArchitectureSpec spec, ArchitectureKernelRequest request)
+    public static IReadOnlyList<EngineReport> Verify(
+        ArchitectureSpec spec,
+        ArchitectureEngineRegistry registry,
+        ArchitectureKernelRequest request)
     {
-        var engines = ResolveEngines(request.Engines);
-        var options = BuildEngineOptions(engines, request);
+        var engines = registry.Resolve(request.Engines);
+        var options = BuildEngineOptions(request);
 
         var reports = new List<EngineReport>(engines.Count);
         foreach (var engine in engines)
@@ -199,11 +303,14 @@ public static class ArchitectureKernel
         return new ArchitectureScene(spec.Name, IsActual: false, DarkCockpit: false, nodes, edges);
     }
 
-    public static ArchitectureScene BuildActualScene(ArchitectureSpec spec, ArchitectureKernelRequest request)
+    public static ArchitectureScene BuildActualScene(
+        ArchitectureSpec spec,
+        ArchitectureEngineRegistry registry,
+        ArchitectureKernelRequest request)
     {
-        var engines = ResolveEngines(request.Engines);
+        var engines = registry.Resolve(request.Engines);
         var primary = engines[0];
-        var options = BuildEngineOptions([primary], request);
+        var options = BuildEngineOptions(request);
         var actualEdges = primary.DiscoverActualEdges(spec, options);
 
         return BuildActualSceneFromEdges(spec, actualEdges, includeAllowed: request.IncludeAllowed);

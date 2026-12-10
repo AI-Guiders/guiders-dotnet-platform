@@ -1,8 +1,8 @@
 using System.Numerics;
 
-namespace AIGuiders.Platform.Tools.ArchitectureOracle;
+namespace AIGuiders.Platform.Execution.Architecture;
 
-internal sealed class LayerBitMatrix
+public sealed class LayerBitMatrix
 {
     public IReadOnlyList<LayerDef> Layers { get; }
     public Dictionary<LayerId, int> IndexById { get; }
@@ -88,3 +88,4 @@ internal sealed class LayerBitMatrix
         }
     }
 }
+

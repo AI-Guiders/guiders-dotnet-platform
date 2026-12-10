@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>AIGuiders.Platform.Execution.Architecture</RootNamespace>
+    <AssemblyName>AIGuiders.Platform.Execution.Architecture</AssemblyName>
+    <PackageId>AIGuiders.Platform.Execution.Architecture</PackageId>
+    <Description>Declarative architecture spec compiler, invariant laws, bitmask kernel and scene model (GUIDERS-ADR-0070 / 0071).</Description>
+    <UseGuidersModelingLanguageParse>true</UseGuidersModelingLanguageParse>
+    <UseGuidersModelingRelations>true</UseGuidersModelingRelations>
+    <UseGuidersModelingNotationsBracket>true</UseGuidersModelingNotationsBracket>
+    <UseGuidersModelingPaths>true</UseGuidersModelingPaths>
+    <UseGuidersModelingCore>true</UseGuidersModelingCore>
+  </PropertyGroup>
+  <Import Project="..\..\eng\Guiders.Modeling.props" />
+</Project>

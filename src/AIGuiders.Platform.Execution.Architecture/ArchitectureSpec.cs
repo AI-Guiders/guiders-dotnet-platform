@@ -8,7 +8,7 @@ using AIGuiders.Platform.Modeling.Language.Parse.Syntax;
 using Microsoft.FSharp.Collections;
 using Microsoft.FSharp.Core;
 
-namespace AIGuiders.Platform.Tools.ArchitectureOracle;
+namespace AIGuiders.Platform.Execution.Architecture;
 
 public readonly record struct LayerId : IEquatable<LayerId>
 {
@@ -342,3 +342,4 @@ public static class ArchitectureInvariantLaws
         return diags;
     }
 }
+

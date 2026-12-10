@@ -1,47 +1,10 @@
-using System.IO.Enumeration;
 using System.Reflection;
 using System.Runtime.Loader;
+using AIGuiders.Platform.Execution.Architecture;
 using ArchUnitNET.Domain;
 using ArchUnitNET.Loader;
 
-namespace AIGuiders.Platform.Tools.ArchitectureOracle;
-
-public sealed record ArchitectureEngineOptions(
-    IReadOnlyList<string> AssemblyPaths,
-    string? Configuration = null,
-    string? RepoRoot = null,
-    IReadOnlyList<string>? ProjectPaths = null,
-    IReadOnlyList<RoslynSourceProject>? InlineProjects = null,
-    string? SolutionPath = null,
-    (LayerId From, LayerId To)? FocusEdge = null,
-    bool AllAnchors = false);
-
-public sealed record ArchCheckResult(
-    string RuleId,
-    LayerId? From,
-    LayerId? To,
-    bool Passed,
-    bool Skipped,
-    string Summary,
-    string? DocComment,
-    IReadOnlyList<ViolationWitness> Violations);
-
-public sealed record EngineReport(
-    string EngineName,
-    int LoadedAssemblyCount,
-    int LoadedTypeCount,
-    IReadOnlyList<ArchCheckResult> Results)
-{
-    public bool Passed => Results.All(r => r.Passed || r.Skipped);
-    public int FailedCount => Results.Count(r => !r.Passed && !r.Skipped);
-}
-
-public interface IArchitectureEngine
-{
-    string Name { get; }
-    EngineReport Verify(ArchitectureSpec spec, ArchitectureEngineOptions options);
-    IReadOnlyList<ActualLayerEdge> DiscoverActualEdges(ArchitectureSpec spec, ArchitectureEngineOptions options);
-}
+namespace AIGuiders.Platform.Execution.Architecture.Engines.ArchUnitNet;
 
 public static class AssemblyDiscovery
 {
@@ -111,6 +74,7 @@ public static class AssemblyDiscovery
 public sealed class ArchUnitNetEngine : IArchitectureEngine
 {
     public string Name => "archunitnet";
+    public bool RequiresCompiledAssemblies => true;
 
     public IReadOnlyList<ActualLayerEdge> DiscoverActualEdges(ArchitectureSpec spec, ArchitectureEngineOptions options)
     {
@@ -623,7 +587,7 @@ public sealed class ArchUnitNetEngine : IArchitectureEngine
             }
         }
 
-        var cycles = FindCycles(edges);
+        var cycles = CycleDetector.FindCycles(edges);
         if (cycles.Count == 0)
         {
             yield return new ArchCheckResult(
@@ -653,51 +617,6 @@ public sealed class ArchUnitNetEngine : IArchitectureEngine
         }
     }
 
-    internal static List<string> FindCycles(Dictionary<string, HashSet<string>> graph)
-    {
-        var state = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        var stack = new List<string>();
-        var cycles = new List<string>();
-
-        void Dfs(string node)
-        {
-            state[node] = 1;
-            stack.Add(node);
-
-            if (graph.TryGetValue(node, out var neighbors))
-            {
-                foreach (var next in neighbors.OrderBy(n => n, StringComparer.OrdinalIgnoreCase))
-                {
-                    state.TryGetValue(next, out var s);
-                    if (s == 1)
-                    {
-                        var startIdx = stack.FindIndex(x => string.Equals(x, next, StringComparison.OrdinalIgnoreCase));
-                        if (startIdx >= 0)
-                        {
-                            var path = stack.Skip(startIdx).Append(next);
-                            cycles.Add(string.Join(" -> ", path));
-                        }
-                    }
-                    else if (s == 0)
-                    {
-                        Dfs(next);
-                    }
-                }
-            }
-
-            stack.RemoveAt(stack.Count - 1);
-            state[node] = 2;
-        }
-
-        foreach (var node in graph.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase))
-        {
-            if (!state.ContainsKey(node))
-                Dfs(node);
-        }
-
-        return cycles.Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToList();
-    }
-
     internal static bool MatchesLayer(IType type, LayerDef layer) =>
         MatchesLayerParts(
             ShortAssemblyName(type.Assembly?.Name),
@@ -712,18 +631,18 @@ public sealed class ArchUnitNetEngine : IArchitectureEngine
             switch (layer.Kind)
             {
                 case LayerKind.Assembly:
-                    if (!string.IsNullOrEmpty(asmName) && MatchesGlob(pat, asmName))
+                    if (!string.IsNullOrEmpty(asmName) && LayerMatcher.MatchesGlob(pat, asmName))
                         return true;
                     break;
                 case LayerKind.Namespace:
                 case LayerKind.External:
-                    if (!string.IsNullOrEmpty(nsName) && MatchesNamespaceOrGlob(pat, nsName))
+                    if (!string.IsNullOrEmpty(nsName) && LayerMatcher.MatchesNamespaceOrGlob(pat, nsName))
                         return true;
-                    if (!string.IsNullOrEmpty(asmName) && MatchesGlob(pat, asmName))
+                    if (!string.IsNullOrEmpty(asmName) && LayerMatcher.MatchesGlob(pat, asmName))
                         return true;
                     break;
                 case LayerKind.Api:
-                    if (!string.IsNullOrEmpty(fullName) && MatchesNamespaceOrGlob(pat, fullName))
+                    if (!string.IsNullOrEmpty(fullName) && LayerMatcher.MatchesNamespaceOrGlob(pat, fullName))
                         return true;
                     break;
             }
@@ -731,18 +650,6 @@ public sealed class ArchUnitNetEngine : IArchitectureEngine
 
         return false;
     }
-
-    internal static bool MatchesNamespaceOrGlob(string pattern, string target)
-    {
-        if (pattern.Contains('*') || pattern.Contains('?'))
-            return MatchesGlob(pattern, target);
-
-        return string.Equals(target, pattern, StringComparison.OrdinalIgnoreCase)
-            || target.StartsWith(pattern + ".", StringComparison.OrdinalIgnoreCase);
-    }
-
-    internal static bool MatchesGlob(string pattern, string value) =>
-        FileSystemName.MatchesSimpleExpression(pattern.AsSpan(), value.AsSpan(), ignoreCase: true);
 
     private static string ShortAssemblyName(string? assemblyFullName)
     {
@@ -796,3 +703,4 @@ public sealed class ArchUnitNetEngine : IArchitectureEngine
         }
     }
 }
+

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>AIGuiders.Platform.Execution.Architecture.Engines.ArchUnitNet</RootNamespace>
+    <AssemblyName>AIGuiders.Platform.Execution.Architecture.Engines.ArchUnitNet</AssemblyName>
+    <PackageId>AIGuiders.Platform.Execution.Architecture.Engines.ArchUnitNet</PackageId>
+    <Description>ArchUnitNET compiled-assembly verification engine for ArchitectureOracle (GUIDERS-ADR-0070 / 0071).</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\AIGuiders.Platform.Execution.Architecture\AIGuiders.Platform.Execution.Architecture.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="TngTech.ArchUnitNET" Version="0.13.5" />
+  </ItemGroup>
+</Project>

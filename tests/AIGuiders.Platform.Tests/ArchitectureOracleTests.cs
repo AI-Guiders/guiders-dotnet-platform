@@ -1,9 +1,12 @@
+using AIGuiders.Platform.Execution.Architecture;
+using AIGuiders.Platform.Execution.Architecture.Engines.ArchUnitNet;
+using AIGuiders.Platform.Execution.Architecture.Engines.Roslyn;
+using AIGuiders.Platform.Execution.Architecture.Render;
 using AIGuiders.Platform.Execution.Language.CSharp.Relations;
 using AIGuiders.Platform.Execution.LanguageIntelligence.Relations;
 using AIGuiders.Platform.Modeling.Language.Parse;
 using AIGuiders.Platform.Modeling.Language.Parse.Document;
 using AIGuiders.Platform.Modeling.Language.Parse.Project;
-using AIGuiders.Platform.Tools.ArchitectureOracle;
 using Xunit;
 
 namespace AIGuiders.Platform.Tests;
@@ -227,7 +230,8 @@ public sealed class ArchitectureOracleTests
 
         var report = new RoslynEngine().Verify(
             spec,
-            new ArchitectureEngineOptions([], InlineProjects: [execProject, modelingCleanUsing]));
+            new ArchitectureEngineOptions([]),
+            [execProject, modelingCleanUsing]);
 
         Assert.False(report.Passed);
 
@@ -267,7 +271,8 @@ public sealed class ArchitectureOracleTests
         // Dark Cockpit render must hide Allowed edges when includeAllowed=false and emit ELK + A-beta cleanly.
         var actualEdges = new RoslynEngine().DiscoverActualEdges(
             spec,
-            new ArchitectureEngineOptions([], InlineProjects: [execProject, modelingCleanUsing]));
+            new ArchitectureEngineOptions([]),
+            [execProject, modelingCleanUsing]);
         var darkScene = ArchitectureKernel.BuildActualSceneFromEdges(spec, actualEdges, includeAllowed: false);
         var darkElk = ArchitectureRenderPipeline.Render(darkScene, "elk").Text;
         var darkAbeta = ArchitectureRenderPipeline.Render(darkScene, "abeta").Text;
@@ -322,7 +327,8 @@ public sealed class ArchitectureOracleTests
 
         var report = new RoslynEngine().Verify(
             spec,
-            new ArchitectureEngineOptions([], InlineProjects: [projA, projB]));
+            new ArchitectureEngineOptions([]),
+            [projA, projB]);
 
         Assert.False(report.Passed);
         Assert.Contains(report.Results, r => !r.Passed && r.RuleId == "no_cycles" && r.Violations.Any(v => v.TargetSymbol.Contains("Alpha.Core", StringComparison.Ordinal)));
@@ -433,5 +439,22 @@ public sealed class ArchitectureOracleTests
         Assert.Contains("junction bus_hub_1", abeta);
         Assert.Contains("bus_hub_0:R --> L:bus_hub_1", abeta);
         Assert.Contains("bus_hub_1:R --> L:hub", abeta);
+    }
+
+    [Fact]
+    public void ArchitectureOracle_passes_its_own_self_spec_on_both_engines()
+    {
+        var selfSpecPath = Path.Combine(RepoRoot, "tools", "ArchitectureOracle", "specs", "architecture-oracle.arch");
+        var spec = ArchitectureSpecLoader.LoadFile(selfSpecPath);
+        Assert.False(spec.HasErrors, string.Join(Environment.NewLine, spec.Diagnostics.Select(d => d.Diagnostic.Message)));
+
+        var config = DetectCurrentBuildConfiguration();
+        var assemblies = AssemblyDiscovery.DiscoverFromRepoRoot(RepoRoot, config);
+
+        var archReport = new ArchUnitNetEngine().Verify(spec, new ArchitectureEngineOptions(assemblies, config));
+        Assert.True(archReport.Passed, string.Join(Environment.NewLine, archReport.Results.Where(r => !r.Passed).SelectMany(r => r.Violations.Select(v => v.Format()))));
+
+        var roslynReport = new RoslynEngine().Verify(spec, new ArchitectureEngineOptions([], config, RepoRoot: RepoRoot));
+        Assert.True(roslynReport.Passed, string.Join(Environment.NewLine, roslynReport.Results.Where(r => !r.Passed).SelectMany(r => r.Violations.Select(v => v.Format()))));
     }
 }

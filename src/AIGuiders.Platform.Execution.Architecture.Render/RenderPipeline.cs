@@ -1,6 +1,8 @@
 using System.Text;
 
-namespace AIGuiders.Platform.Tools.ArchitectureOracle;
+using AIGuiders.Platform.Execution.Architecture;
+
+namespace AIGuiders.Platform.Execution.Architecture.Render;
 
 public sealed record RenderResult(
     string Format,
@@ -265,17 +267,35 @@ public sealed class MermaidArchitectureBetaRenderer : IArchitectureSceneRenderer
     }
 }
 
+public enum RenderFormat
+{
+    Elk,
+    ArchitectureBeta,
+}
+
 public static class ArchitectureRenderPipeline
 {
-    public static IArchitectureSceneRenderer Resolve(string? format) =>
+    public static RenderFormat ParseFormat(string? format) =>
         (format ?? "elk").Trim().ToLowerInvariant() switch
         {
-            "elk" or "mermaid" => new MermaidElkRenderer(),
-            "abeta" or "architecture-beta" => new MermaidArchitectureBetaRenderer(),
+            "elk" or "mermaid" => RenderFormat.Elk,
+            "abeta" or "architecture-beta" => RenderFormat.ArchitectureBeta,
             var other => throw new ArgumentException(
                 $"Unknown render format '{other}'. Supported: elk (default) | abeta."),
         };
 
-    public static RenderResult Render(ArchitectureScene scene, string? format = null) =>
+    public static IArchitectureSceneRenderer Resolve(RenderFormat format) =>
+        format switch
+        {
+            RenderFormat.Elk => new MermaidElkRenderer(),
+            RenderFormat.ArchitectureBeta => new MermaidArchitectureBetaRenderer(),
+            _ => throw new ArgumentOutOfRangeException(nameof(format), format, null),
+        };
+
+    public static RenderResult Render(ArchitectureScene scene, RenderFormat format = RenderFormat.Elk) =>
         Resolve(format).Render(scene);
+
+    public static RenderResult Render(ArchitectureScene scene, string? format) =>
+        Resolve(ParseFormat(format)).Render(scene);
 }
+
