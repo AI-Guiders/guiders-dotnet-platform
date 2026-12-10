@@ -34,8 +34,8 @@
 | `engine` | Назначение | Сильная сторона |
 |---|---|---|
 | `archunitnet` | Проверка скомпилированных сборок (`tools/ArchitectureOracle` CLI + xUnit) | Видит межпроектные зависимости одновременно по C#, F# и `.razor` |
-| `roslyn` / `sourcegen` | Генерация `IIncrementalGenerator` / `DiagnosticAnalyzer` из той же `.arch`-спеки | Мгновенные красные диагностики прямо в строке `.cs` во время сборки и в IDE |
-| `graphviz` | Проекция `allow`-графа и слоёв в DOT / SVG | Живая архитектурная схема из того же SSOT, что и проверки |
+| `roslyn` | Прямой анализ через Roslyn `Compilation` / `SemanticModel` API внутри оракула (без отдельного `Analyzer.dll`) | Точные позиции в `.cs`, минимум обвязки для CLI и CI; IDE-`DiagnosticAnalyzer` / `sourcegen` остаются опциональным слоем доставки |
+| `render` (`graphviz` / `mermaid` / `plantuml`) | Сменный проектор `WiringGraph` / `allow`-топологии в DOT, Mermaid, PlantUML или SVG | Живая архитектурная схема из того же SSOT, что и проверки; сразу подсвечивает нарушения изоляции (например, протечки в `Host`) |
 
 Смена движка не требует менять ни синтаксис `.arch`, ни сами файлы спецификаций.
 
@@ -45,4 +45,4 @@
 
 - **Единый источник истины:** схема архитектуры, документация (`///`) и исполняемые барьеры в CI/IDE питаются из одного `.arch`-артефакта.
 - **Ускорение разработки следующих доменов:** та же схема (`*.lang` + `Language.Parse` → `WiringGraph` / `Construct` → сменный `engine`) переиспользуется для поведенческих сценариев (`behaviour`), протоколов (`interactions`) и проверок зависимостей (`legal`), не плодя новые парсеры.
-- **Следующий шаг (`feat/archanalyze`):** собрать CLI `tools/ArchitectureOracle` с первым движком `archunitnet` поверх `platform.arch` и подключить `roslyn`/`sourcegen` и `graphviz` движки следующими итерациями.
+- **Следующий шаг (`feat/archanalyze`):** собрать CLI `tools/ArchitectureOracle` с первым движком `archunitnet` поверх `platform.arch` и подключить прямой `roslyn` API и сменный `render` (`graphviz`/`mermaid`/`plantuml`) следующими итерациями.

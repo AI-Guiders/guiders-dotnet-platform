@@ -20,7 +20,7 @@
 | [0066](./GUIDERS-ADR-0066-code-center-federation-product.md) | Accepted · Phase 0 | Multi-projection edit host; TextEngine = TextSurface v0 |
 | [0067](./GUIDERS-ADR-0067-language-profile-federation-model.md) | Accepted · Phase 0 | Concept graph SSOT; SqlScript + dialect flavours (Studio) |
 | [0068](./GUIDERS-ADR-0068-everything-as-code-gdl-rails.md) | Accepted · Charter | EaC on GDL declare→emit→enforce; DashSpec vs Forge quarries; cross-enrichment |
-| [0070](./GUIDERS-ADR-0070-declarative-architecture-spec-and-pluggable-engines.md) | Accepted · In progress | Declarative `.arch` spec over `Language.Parse` + pluggable `engine` (`archunitnet` / `roslyn` / `sourcegen` / `graphviz`) |
+| [0070](./GUIDERS-ADR-0070-declarative-architecture-spec-and-pluggable-engines.md) | Accepted · In progress | Declarative `.arch` spec over `Language.Parse` + pluggable `engine` (`archunitnet` / direct `roslyn` API / `graphviz`·`mermaid`·`plantuml`) |
 
 ## Related repos
 
