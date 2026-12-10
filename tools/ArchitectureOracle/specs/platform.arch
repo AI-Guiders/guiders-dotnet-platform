@@ -1,4 +1,4 @@
-/// Целевая архитектура слоёв Guiders Platform (GUIDERS-ADR-0001 / GUIDERS-FSHARP-ADR-0002).
+/// Целевая архитектура слоёв Guiders Platform (GUIDERS-ADR-0001 / GUIDERS-FSHARP-ADR-0002 / GUIDERS-ADR-0064).
 /// Этот файл — единый источник истины и для схемы архитектуры, и для проверок ArchUnitNET.
 module architecture platform_layers
 namespace Guiders.Platform.Architecture
@@ -8,15 +8,16 @@ layers
         kind = assembly
     end with
 
-    | id        | pattern                        |
-    | modeling  | AIGuiders.Platform.Modeling.*  |
-    | notations | AIGuiders.Platform.Notations.* |
-    | authoring | AIGuiders.Platform.Authoring.* |
-    | execution | AIGuiders.Platform.Execution.* |
+    | id            | pattern |
+    | modeling      | AIGuiders.Platform.Modeling.* |
+    | notations     | AIGuiders.Platform.Notations.* |
+    | authoring     | AIGuiders.Platform.Authoring.Core, AIGuiders.Platform.Authoring.Command.*, AIGuiders.Platform.Authoring.Deck, AIGuiders.Platform.Authoring.Conformance, AIGuiders.Platform.Authoring.Emit.Abstractions, AIGuiders.Platform.Authoring.Sat.Abstractions |
+    | authoring_sat | AIGuiders.Platform.Authoring.Sat.Adr, AIGuiders.Platform.Authoring.Sat.Config, AIGuiders.Platform.Authoring.Sat.IdeSession |
+    | execution     | AIGuiders.Platform.Execution.* |
 
-    | id        | kind     | pattern                                              |
-    | ui_extern | external | Microsoft.AspNetCore.*, Avalonia.*, System.Windows.* |
-    | fs_io     | api      | System.IO.File, System.IO.Directory                  |
+    | id        | kind     | pattern |
+    | ui_extern | external | Microsoft.AspNetCore.Components.*, Avalonia.*, System.Windows.* |
+    | fs_io     | api      | System.IO.File, System.IO.Directory |
 end layers
 
 /// Разрешённая топология зависимостей (из неё же строится визуальная схема)
@@ -26,12 +27,16 @@ allow
     execution -> authoring
     authoring -> modeling
     authoring -> notations
+    authoring_sat -> authoring
+    authoring_sat -> execution
+    authoring_sat -> modeling
 end allow
 
 /// Явные барьеры слоёв и запрет UI/IO протечек
 forbid
     modeling -> execution
     modeling -> authoring
+    modeling -> authoring_sat
     modeling -> ui_extern
     modeling -> fs_io
     notations -> execution
@@ -41,7 +46,7 @@ end forbid
 
 invariants
     strict_allow = false
-    no_cycles = [modeling, notations, authoring, execution]
+    no_cycles = [modeling, notations, authoring, authoring_sat, execution]
 end invariants
 
 end architecture

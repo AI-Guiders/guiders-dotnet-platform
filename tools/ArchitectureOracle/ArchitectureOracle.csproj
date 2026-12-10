@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>AIGuiders.Platform.Tools.ArchitectureOracle</RootNamespace>
+    <AssemblyName>architecture-oracle</AssemblyName>
+    <Description>Declarative architecture spec compiler and verification oracle (GUIDERS-ADR-0070).</Description>
+    <IsPackable>false</IsPackable>
+    <UseGuidersModelingLanguageParse>true</UseGuidersModelingLanguageParse>
+  </PropertyGroup>
+  <Import Project="..\..\eng\Guiders.Modeling.props" />
+  <ItemGroup>
+    <PackageReference Include="TngTech.ArchUnitNET" Version="0.13.5" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="specs\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

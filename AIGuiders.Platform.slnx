@@ -127,6 +127,7 @@
     <Project Path="tools/ContractOracle/ContractOracle.csproj" />
     <Project Path="tools/CombinationsProof/CombinationsProof.csproj" />
     <Project Path="tools/NavigationOracle/NavigationOracle.csproj" />
+    <Project Path="tools/ArchitectureOracle/ArchitectureOracle.csproj" />
   </Folder>
   <Project Path="src/AIGuiders.Platform.Execution.Cockpit.Abstractions/AIGuiders.Platform.Execution.Cockpit.Abstractions.csproj" />
   <Project Path="src/AIGuiders.Platform.Execution.Ide.Session.Sources/AIGuiders.Platform.Execution.Ide.Session.Sources.csproj" />

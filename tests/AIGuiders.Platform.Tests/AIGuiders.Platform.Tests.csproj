@@ -78,6 +78,7 @@
     <ProjectReference Include="..\..\src\AIGuiders.Platform.Notations.Argument.Positional\AIGuiders.Platform.Notations.Argument.Positional.csproj" />
     <ProjectReference Include="..\..\src\AIGuiders.Platform.Notations.Argument.Delimited\AIGuiders.Platform.Notations.Argument.Delimited.csproj" />
     <ProjectReference Include="..\..\src\AIGuiders.Platform.Execution.CommandPlane.Melody\AIGuiders.Platform.Execution.CommandPlane.Melody.csproj" />
+    <ProjectReference Include="..\..\tools\ArchitectureOracle\ArchitectureOracle.csproj" />
     <ProjectReference Include="..\..\src\AIGuiders.Platform.Execution.CommandPlane.Binding.Sources\AIGuiders.Platform.Execution.CommandPlane.Binding.Sources.csproj" />
     <ProjectReference Include="..\..\src\AIGuiders.Platform.Execution.Utilities.Adoption\AIGuiders.Platform.Execution.Utilities.Adoption.csproj" />
     <ProjectReference Include="..\..\src\AIGuiders.Platform.Execution.Utilities.Adoption.Sources\AIGuiders.Platform.Execution.Utilities.Adoption.Sources.csproj" />
