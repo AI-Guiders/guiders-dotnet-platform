@@ -334,6 +334,9 @@ public sealed class ArchUnitNetEngine : IArchitectureEngine
 
             foreach (var dep in t.Dependencies)
             {
+                if (dep.Target is GenericParameter)
+                    continue;
+
                 var toAsm = ShortAssemblyName(dep.Target?.Assembly?.Name);
                 if (!string.IsNullOrWhiteSpace(toAsm)
                     && !string.Equals(fromAsm, toAsm, StringComparison.OrdinalIgnoreCase)
