@@ -75,23 +75,41 @@ public static class ArchitectureSpecLoader
         return LanguageDefinition.parse(File.ReadAllText(path));
     }
 
-    public static ArchitectureSpec LoadFile(string specPath, string? languagePath = null)
+    public static ArchitectureSpec LoadFile(string specOrProjectPath, string? languagePath = null)
     {
-        if (!File.Exists(specPath))
-            throw new FileNotFoundException($"Architecture spec not found: '{specPath}'.", specPath);
-
+        var fullPath = Path.GetFullPath(specOrProjectPath);
         var alphabet = LoadLanguage(languagePath);
-        var text = File.ReadAllText(specPath);
         var defaultOpts = LanguageCompileOptionsModule.defaultFor(alphabet);
         var opts = new LanguageCompileOptions(false, defaultOpts.ProjectOptions, defaultOpts.Grammars);
 
-        var result = LanguageCompiler.compileInMemory(
+        CompilationResult result;
+        if (Directory.Exists(fullPath) || fullPath.EndsWith(".asproj", StringComparison.OrdinalIgnoreCase))
+        {
+            var projectDir = Directory.Exists(fullPath) ? fullPath : Path.GetDirectoryName(fullPath)!;
+            if (!Directory.Exists(projectDir))
+                throw new DirectoryNotFoundException($"ASpec project directory not found: '{projectDir}'.");
+
+            result = LanguageCompiler.compileProjectWithSource(
+                DiskLanguageWorkspaceSource.Instance,
+                alphabet,
+                UnitProjectorRegistryModule.core,
+                opts,
+                projectDir);
+
+            return FromCompilation(result, Path.GetFileNameWithoutExtension(fullPath));
+        }
+
+        if (!File.Exists(fullPath))
+            throw new FileNotFoundException($"Architecture spec not found: '{fullPath}'.", fullPath);
+
+        var text = File.ReadAllText(fullPath);
+        result = LanguageCompiler.compileInMemory(
             alphabet,
             UnitProjectorRegistryModule.core,
             opts,
-            [Tuple.Create(specPath, text)]);
+            [Tuple.Create(fullPath, text)]);
 
-        return FromCompilation(result, Path.GetFileNameWithoutExtension(specPath));
+        return FromCompilation(result, Path.GetFileNameWithoutExtension(fullPath));
     }
 
     private static T? UnwrapOption<T>(FSharpOption<T>? opt) where T : class =>
@@ -99,9 +117,17 @@ public static class ArchitectureSpecLoader
 
     public static ArchitectureSpec FromCompilation(CompilationResult result, string fallbackName = "architecture")
     {
-        var unit = result.Units.FirstOrDefault(u =>
-            string.Equals(UnwrapOption(u.Kind), "architecture", StringComparison.OrdinalIgnoreCase))
-            ?? result.Units.FirstOrDefault();
+        var archUnits = result.Units
+            .Where(u =>
+            {
+                var kind = UnwrapOption(u.Kind);
+                return !string.Equals(kind, "project", StringComparison.OrdinalIgnoreCase);
+            })
+            .ToArray();
+
+        var primaryUnit = archUnits.FirstOrDefault(u =>
+            string.Equals(UnwrapOption(u.Kind), "system", StringComparison.OrdinalIgnoreCase))
+            ?? archUnits.LastOrDefault();
 
         var layers = new List<LayerDef>();
         var allowDocs = new Dictionary<(LayerId From, LayerId To), string>();
@@ -111,19 +137,24 @@ public static class ArchitectureSpecLoader
         string? ns = null;
         var name = fallbackName;
         var diagnostics = result.Diagnostics.ToList();
+        var layersDecl = CreateLayersDeclaration(layers);
 
-        var env = unit is null ? null : UnwrapOption(unit.Envelope);
-        if (env is not null)
+        foreach (var unit in archUnits)
         {
-            name = env.Id;
-            ns = UnwrapOption(env.Namespace);
+            var env = UnwrapOption(unit.Envelope);
+            if (env is null)
+                continue;
 
-            var tree = UnwrapOption(unit!.Tree);
+            if (ReferenceEquals(unit, primaryUnit))
+            {
+                name = env.Id;
+                ns = UnwrapOption(env.Namespace);
+            }
+
+            var tree = UnwrapOption(unit.Tree);
             var docsByNodeId = tree is not null
                 ? SurfaceAst.collectLeadingDocs(tree.Root)
                 : new Dictionary<Identity<SyntaxNode, NumericId>, string>();
-
-            var layersDecl = CreateLayersDeclaration(layers);
 
             foreach (var blk in env.View.Blocks)
             {
@@ -176,7 +207,7 @@ public static class ArchitectureSpecLoader
                         ex.Message,
                         ex.Severity,
                         FSharpOption<string>.Some(ex.Code));
-                    diagnostics.Add(new CompiledUnitDiagnostic(unit!.Path, diag));
+                    diagnostics.Add(new CompiledUnitDiagnostic(unit.Path, diag));
                 }
             }
         }
@@ -215,7 +246,7 @@ public static class ArchitectureSpecLoader
             noCycles,
             diagnostics);
 
-        var unitPath = unit?.Path ?? fallbackName;
+        var unitPath = primaryUnit?.Path ?? fallbackName;
         var lawDiags = ArchitectureInvariantLaws.Evaluate(spec, unitPath);
         if (lawDiags.Count == 0)
             return spec;
@@ -265,6 +296,22 @@ public static class ArchitectureSpecLoader
                     target[(new LayerId(link.FromNode), new LayerId(link.ToNode))] = doc;
             }
         }
+    }
+
+    private sealed class DiskLanguageWorkspaceSource : ILanguageWorkspaceSource
+    {
+        public static readonly DiskLanguageWorkspaceSource Instance = new();
+
+        public bool FileExists(string path) => File.Exists(path);
+        public bool DirectoryExists(string path) => Directory.Exists(path);
+
+        public FSharpOption<string> TryReadText(string path) =>
+            File.Exists(path) ? FSharpOption<string>.Some(File.ReadAllText(path)) : FSharpOption<string>.None;
+
+        public string[] EnumerateFiles(string directory, string pattern, bool recursive) =>
+            Directory.Exists(directory)
+                ? Directory.GetFiles(directory, pattern, recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly)
+                : [];
     }
 
     private static IEnumerable<string> ExtractValueItems(PropertySyntax prop)

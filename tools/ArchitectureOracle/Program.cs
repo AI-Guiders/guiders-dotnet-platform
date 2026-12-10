@@ -2,6 +2,8 @@ using AIGuiders.Platform.Execution.Architecture;
 using AIGuiders.Platform.Execution.Architecture.Engines.ArchUnitNet;
 using AIGuiders.Platform.Execution.Architecture.Engines.Roslyn;
 using AIGuiders.Platform.Execution.Architecture.Render;
+using AIGuiders.Platform.Execution.Ide.Session;
+using AIGuiders.Platform.Modeling.Ide.Session;
 
 namespace AIGuiders.Platform.Tools.ArchitectureOracle;
 
@@ -27,6 +29,7 @@ static class Program
                 "check" => RunCheck(opts),
                 "verify" => RunVerify(opts, registry),
                 "graph" => RunGraph(opts, registry),
+                "reverse" => RunReverse(opts),
                 var cmd => Unknown(cmd),
             };
         }
@@ -102,6 +105,59 @@ static class Program
         return 0;
     }
 
+    private static int RunReverse(CliOptions opts)
+    {
+        var slnxPath = Path.GetFullPath(opts.Require("--slnx"));
+        var outDir = Path.GetFullPath(opts.Require("--out"));
+        var slnxDir = Path.GetDirectoryName(slnxPath)!;
+        var projectName = opts.Get("--name") ?? Path.GetFileNameWithoutExtension(slnxPath);
+        var rootNs = opts.Get("--namespace") ?? projectName;
+
+        var graph = DotNetSlnxGraphSources.Load(slnxPath);
+        var items = graph.Projects
+            .Select(p =>
+            {
+                var abs = Path.GetFullPath(p.AbsolutePath);
+                var rel = Path.GetRelativePath(slnxDir, abs).Replace('\\', '/');
+                return new ReverseProjectItem(Path.GetFileNameWithoutExtension(abs), rel);
+            })
+            .ToArray();
+
+        var nameById = graph.Projects.ToDictionary(
+            p => p.Id,
+            p => Path.GetFileNameWithoutExtension(p.AbsolutePath));
+
+        var edges = new List<ReverseProjectEdge>();
+        foreach (var rel in SolutionGraphModule.projectRefEdges(graph))
+        {
+            if (rel.From is GraphNodeRef.SessionProject fromNode
+                && rel.To is GraphNodeRef.SessionProject toNode
+                && nameById.TryGetValue(fromNode.Item, out var fromName)
+                && nameById.TryGetValue(toNode.Item, out var toName))
+            {
+                edges.Add(new ReverseProjectEdge(fromName, toName));
+            }
+        }
+
+        var plan = AspecReversePlanner.BuildFromSolution(projectName, rootNs, items, edges);
+        foreach (var file in plan.Files)
+        {
+            var fullOut = Path.Combine(outDir, file.RelativePath);
+            EnsureDir(fullOut);
+            File.WriteAllText(fullOut, file.Content);
+        }
+
+        Console.WriteLine($"OK reverse {plan.ProjectName} -> {outDir} ({plan.Files.Count} files)");
+        return 0;
+    }
+
+    private static void EnsureDir(string filePath)
+    {
+        var dir = Path.GetDirectoryName(Path.GetFullPath(filePath));
+        if (!string.IsNullOrWhiteSpace(dir))
+            Directory.CreateDirectory(dir);
+    }
+
     private static ArchitectureSpec? CompileSpecOrFail(CliOptions opts)
     {
         var specPath = opts.Require("--spec");
@@ -144,7 +200,8 @@ static class Program
         Console.WriteLine("architecture-oracle — CompilerPipeline -> Kernel -> RenderPipeline (GUIDERS-ADR-0070 / 0071)");
         Console.WriteLine("  check  --spec <file.arch> [--lang <architecture.lang>]");
         Console.WriteLine("  verify --spec <file.arch> (--root <repoRoot> | --solution <slnx|sln> | --assemblies <dir>) [--engine archunitnet|roslyn|all] [--focus <from->to>] [--all-anchors] [--emit elk|abeta] [--out <file>]");
-        Console.WriteLine("  graph  --spec <file.arch> [--fmt elk|abeta] [--actual --root <repoRoot> [--engine archunitnet|roslyn] [--all]] [--out <file>]");
+        Console.WriteLine("  graph   --spec <file.as|file.asproj> [--fmt elk|abeta] [--actual --root <repoRoot> [--engine archunitnet|roslyn] [--all]] [--out <file>]");
+        Console.WriteLine("  reverse --slnx <path.slnx> --out <dir> [--name <projectName>] [--namespace <Ns>]");
     }
 
     private sealed record CliOptions(

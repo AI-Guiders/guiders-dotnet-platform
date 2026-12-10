@@ -11,6 +11,7 @@
     <ProjectReference Include="..\..\src\AIGuiders.Platform.Execution.Architecture.Render\AIGuiders.Platform.Execution.Architecture.Render.csproj" />
     <ProjectReference Include="..\..\src\AIGuiders.Platform.Execution.Architecture.Engines.ArchUnitNet\AIGuiders.Platform.Execution.Architecture.Engines.ArchUnitNet.csproj" />
     <ProjectReference Include="..\..\src\AIGuiders.Platform.Execution.Architecture.Engines.Roslyn\AIGuiders.Platform.Execution.Architecture.Engines.Roslyn.csproj" />
+    <ProjectReference Include="..\..\src\AIGuiders.Platform.Execution.Ide.Session.Sources\AIGuiders.Platform.Execution.Ide.Session.Sources.csproj" />
   </ItemGroup>
   <ItemGroup>
     <None Include="specs\**\*" CopyToOutputDirectory="PreserveNewest" />

@@ -2,9 +2,9 @@ module language architecture
 namespace Guiders.Architecture.Language
 
 extensions
-    unit = [".arch"]
-    project = [".archproj"]
-    entry = [system]
+    unit = [".as", ".arch"]
+    project = [".asproj"]
+    entry = [system, architecture]
 end extensions
 
 keywords
