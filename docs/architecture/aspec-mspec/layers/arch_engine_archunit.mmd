@@ -1,0 +1,28 @@
+---
+config:
+  layout: elk
+---
+flowchart LR
+  classDef contract fill:#e2d3f3,stroke:#7a58a8,color:#111111
+  classDef plugin fill:#f3c7cc,stroke:#a85a63,color:#111111
+  classDef surf fill:#cfd8e3,stroke:#5b6b7d,color:#111111
+  classDef mod fill:#a3c4f3,stroke:#3d6ea8,color:#111111
+  subgraph grp_ASpec["ASpec"]
+    arch_core["<b>arch_core</b><br/>Компилятор ASpec, политика правил, ядро и reverse/scaffold"]:::contract
+    arch_engine_archunit["<b>arch_engine_archunit</b><br/>Зонд ArchUnitNET по скомпилированным сборкам"]:::plugin
+  end
+  subgraph grp_CLI__Entry_["CLI (Entry)"]
+    arch_cli["<b>arch_cli</b><br/>CLI-корень, DI-сборка и источники данных (DataAcquisition)"]:::surf
+  end
+  subgraph grp_MSpec__guiders_fsharp_["MSpec (guiders-fsharp)"]
+    modeling_core["<b>modeling_core</b><br/>Базовые типы, идентификаторы и логические пути (F#)"]:::mod
+  end
+  subgraph grp_Legend["Legend"]
+    leg_contract["Core / Contracts"]:::contract
+    leg_plugin["Plugin (Render / Engine)"]:::plugin
+    leg_surf["CLI / Surface"]:::surf
+    leg_mod["Modeling (F#)"]:::mod
+  end
+  arch_engine_archunit --> arch_core
+  arch_engine_archunit --> modeling_core
+  arch_cli --> arch_engine_archunit

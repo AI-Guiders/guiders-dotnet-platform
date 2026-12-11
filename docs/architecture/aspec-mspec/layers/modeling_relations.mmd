@@ -1,0 +1,40 @@
+---
+config:
+  layout: elk
+---
+flowchart LR
+  classDef exec fill:#c7e5c0,stroke:#4f7d2d,color:#111111
+  classDef contract fill:#e2d3f3,stroke:#7a58a8,color:#111111
+  classDef plugin fill:#f3c7cc,stroke:#a85a63,color:#111111
+  classDef surf fill:#cfd8e3,stroke:#5b6b7d,color:#111111
+  classDef mod fill:#a3c4f3,stroke:#3d6ea8,color:#111111
+  subgraph grp_Ide___Relations["Ide & Relations"]
+    ide_session["<b>ide_session</b><br/>Загрузка .slnx/.csproj и индексация сессии"]:::exec
+    relations_exec["<b>relations_exec</b><br/>Резолверы якорей C# и инжест связей"]:::exec
+  end
+  subgraph grp_ASpec["ASpec"]
+    arch_core["<b>arch_core</b><br/>Компилятор ASpec, политика правил, ядро и reverse/scaffold"]:::contract
+    arch_engine_roslyn["<b>arch_engine_roslyn</b><br/>Зонд Roslyn по исходникам и семантической модели C#"]:::plugin
+  end
+  subgraph grp_CLI__Entry_["CLI (Entry)"]
+    arch_cli["<b>arch_cli</b><br/>CLI-корень, DI-сборка и источники данных (DataAcquisition)"]:::surf
+  end
+  subgraph grp_MSpec__guiders_fsharp_["MSpec (guiders-fsharp)"]
+    modeling_core["<b>modeling_core</b><br/>Базовые типы, идентификаторы и логические пути (F#)"]:::mod
+    modeling_relations["<b>modeling_relations</b><br/>Модели связей и скобочных якорей (F#)"]:::mod
+    modeling_session["<b>modeling_session</b><br/>Граф решения и патчи сессии IDE (F#)"]:::mod
+  end
+  subgraph grp_Legend["Legend"]
+    leg_exec["Execution (C#)"]:::exec
+    leg_contract["Core / Contracts"]:::contract
+    leg_plugin["Plugin (Render / Engine)"]:::plugin
+    leg_surf["CLI / Surface"]:::surf
+    leg_mod["Modeling (F#)"]:::mod
+  end
+  modeling_relations --> modeling_core
+  modeling_session --> modeling_relations
+  ide_session --> modeling_relations
+  relations_exec --> modeling_relations
+  arch_core --> modeling_relations
+  arch_engine_roslyn --> modeling_relations
+  arch_cli --> modeling_relations

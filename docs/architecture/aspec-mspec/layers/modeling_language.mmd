@@ -1,0 +1,22 @@
+---
+config:
+  layout: elk
+---
+flowchart LR
+  classDef exec fill:#c7e5c0,stroke:#4f7d2d,color:#111111
+  classDef mod fill:#a3c4f3,stroke:#3d6ea8,color:#111111
+  subgraph grp_Ide___Relations["Ide & Relations"]
+    ide_session["<b>ide_session</b><br/>Загрузка .slnx/.csproj и индексация сессии"]:::exec
+  end
+  subgraph grp_MSpec__guiders_fsharp_["MSpec (guiders-fsharp)"]
+    modeling_core["<b>modeling_core</b><br/>Базовые типы, идентификаторы и логические пути (F#)"]:::mod
+    modeling_language["<b>modeling_language</b><br/>Контракты языкового центра (F#)"]:::mod
+    modeling_parse["<b>modeling_parse</b><br/>Ядро L(Sigma): лексер, парсер, AstPrinter, компилятор (F#)"]:::mod
+  end
+  subgraph grp_Legend["Legend"]
+    leg_exec["Execution (C#)"]:::exec
+    leg_mod["Modeling (F#)"]:::mod
+  end
+  modeling_language --> modeling_core
+  modeling_parse --> modeling_language
+  ide_session --> modeling_language

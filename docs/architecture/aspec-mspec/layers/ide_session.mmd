@@ -1,0 +1,38 @@
+---
+config:
+  layout: elk
+---
+flowchart LR
+  classDef api fill:#f3c7cc,stroke:#a85a63,color:#111111
+  classDef exec fill:#c7e5c0,stroke:#4f7d2d,color:#111111
+  classDef surf fill:#cfd8e3,stroke:#5b6b7d,color:#111111
+  classDef mod fill:#a3c4f3,stroke:#3d6ea8,color:#111111
+  subgraph grp_Boundaries["Boundaries"]
+    fs_io["<b>fs_io</b><br/>Прямой файловый ввод-вывод (System.IO.File / Directory)"]:::api
+  end
+  subgraph grp_Ide___Relations["Ide & Relations"]
+    ide_session["<b>ide_session</b><br/>Загрузка .slnx/.csproj и индексация сессии"]:::exec
+    relations_exec["<b>relations_exec</b><br/>Резолверы якорей C# и инжест связей"]:::exec
+  end
+  subgraph grp_CLI__Entry_["CLI (Entry)"]
+    arch_cli["<b>arch_cli</b><br/>CLI-корень, DI-сборка и источники данных (DataAcquisition)"]:::surf
+  end
+  subgraph grp_MSpec__guiders_fsharp_["MSpec (guiders-fsharp)"]
+    modeling_core["<b>modeling_core</b><br/>Базовые типы, идентификаторы и логические пути (F#)"]:::mod
+    modeling_language["<b>modeling_language</b><br/>Контракты языкового центра (F#)"]:::mod
+    modeling_relations["<b>modeling_relations</b><br/>Модели связей и скобочных якорей (F#)"]:::mod
+    modeling_session["<b>modeling_session</b><br/>Граф решения и патчи сессии IDE (F#)"]:::mod
+  end
+  subgraph grp_Legend["Legend"]
+    leg_api["Api boundary"]:::api
+    leg_exec["Execution (C#)"]:::exec
+    leg_surf["CLI / Surface"]:::surf
+    leg_mod["Modeling (F#)"]:::mod
+  end
+  ide_session --> modeling_core
+  ide_session --> modeling_language
+  ide_session --> modeling_relations
+  ide_session --> modeling_session
+  ide_session --> relations_exec
+  ide_session --> fs_io
+  arch_cli --> ide_session
