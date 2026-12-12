@@ -13,7 +13,7 @@ public static class DisplayBindingProfileBuilder
 {
     public static DisplayBindingBuildResult TryBuild(IReadOnlyDictionary<string, object?> table)
     {
-        if (!TryGetString(table, "profile_id", out var profileId, out var error))
+        if (!TryGetStringAny(table, ["profile_id", "profileId"], out var profileId, out var error))
         {
             return DisplayBindingBuildResult.Fail(error);
         }
@@ -76,6 +76,11 @@ public static class DisplayBindingProfileBuilder
         if (table.TryGetValue("host_index", out var hostIndexRaw) && hostIndexRaw is not null)
         {
             return TryConvertInt(hostIndexRaw, out hostIndex, out error);
+        }
+
+        if (table.TryGetValue("hostIndex", out var hostIndexCamel) && hostIndexCamel is not null)
+        {
+            return TryConvertInt(hostIndexCamel, out hostIndex, out error);
         }
 
         error = "host or host_index is required.";
@@ -208,6 +213,21 @@ public static class DisplayBindingProfileBuilder
                 error = $"unknown screen kind \"{kind}\".";
                 return false;
         }
+    }
+
+    static bool TryGetStringAny(IReadOnlyDictionary<string, object?> table, ReadOnlySpan<string> keys, out string value, out string error)
+    {
+        foreach (var key in keys)
+        {
+            if (table.TryGetValue(key, out var raw) && raw is not null)
+            {
+                return TryGetString(table, key, out value, out error);
+            }
+        }
+
+        value = "";
+        error = $"{keys[0]} is required.";
+        return false;
     }
 
     static bool TryGetString(IReadOnlyDictionary<string, object?> table, string key, out string value, out string error)

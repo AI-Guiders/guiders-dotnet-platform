@@ -112,6 +112,7 @@
     <Project Path="src/AIGuiders.Platform.Notations/AIGuiders.Platform.Notations.csproj" />
     <Project Path="src/AIGuiders.Platform.Execution.Sources/AIGuiders.Platform.Execution.Sources.csproj" />
     <Project Path="src/AIGuiders.Platform.Execution.Sources.File/AIGuiders.Platform.Execution.Sources.File.csproj" />
+    <Project Path="src/AIGuiders.Platform.Execution.Sources.Json/AIGuiders.Platform.Execution.Sources.Json.csproj" />
     <Project Path="src/AIGuiders.Platform.Execution.Sources.Toml/AIGuiders.Platform.Execution.Sources.Toml.csproj" />
     <Project Path="src/AIGuiders.Platform.Execution.Utilities.Adoption.Reports.Markdown/AIGuiders.Platform.Execution.Utilities.Adoption.Reports.Markdown.csproj" />
     <Project Path="src/AIGuiders.Platform.Execution.Utilities.Adoption.Sources/AIGuiders.Platform.Execution.Utilities.Adoption.Sources.csproj" />

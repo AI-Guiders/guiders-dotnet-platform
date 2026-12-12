@@ -97,6 +97,8 @@
     <ProjectReference Include="..\..\src\AIGuiders.Platform.Execution.Documentation.LinkCheck\AIGuiders.Platform.Execution.Documentation.LinkCheck.csproj" />
     <ProjectReference Include="..\..\src\AIGuiders.Platform.Execution.Documentation.LinkMutate\AIGuiders.Platform.Execution.Documentation.LinkMutate.csproj" />
     <ProjectReference Include="..\..\src\AIGuiders.Platform.Execution.Documentation.Reports\AIGuiders.Platform.Execution.Documentation.Reports.csproj" />
+    <ProjectReference Include="..\..\src\AIGuiders.Platform.Execution.Sources.Json\AIGuiders.Platform.Execution.Sources.Json.csproj" />
+    <ProjectReference Include="..\..\src\AIGuiders.Platform.Execution.Sources.File\AIGuiders.Platform.Execution.Sources.File.csproj" />
     <ProjectReference Include="..\..\src\AIGuiders.Platform.Combinations.Overlay\AIGuiders.Platform.Combinations.Overlay.csproj" />
     <ProjectReference Include="..\..\src\AIGuiders.Platform.Combinations.Workspace\AIGuiders.Platform.Combinations.Workspace.csproj" />
     <ProjectReference Include="..\..\src\AIGuiders.Platform.Combinations.Sources\AIGuiders.Platform.Combinations.Sources.csproj" />

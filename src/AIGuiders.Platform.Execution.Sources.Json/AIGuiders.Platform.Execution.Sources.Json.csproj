@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>AIGuiders.Platform.Execution.Sources</RootNamespace>
+    <AssemblyName>AIGuiders.Platform.Execution.Sources.Json</AssemblyName>
+    <PackageId>AIGuiders.Platform.Execution.Sources.Json</PackageId>
+    <Description>JSON format adapter for platform IFormatReader (System.Text.Json).</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\AIGuiders.Platform.Execution.Sources\AIGuiders.Platform.Execution.Sources.csproj" />
+  </ItemGroup>
+</Project>

@@ -6,6 +6,9 @@
     <Description>Runtime display binding profile builder (GUIDERS-ADR-0058 v1 stub).</Description>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="..\AIGuiders.Platform.Execution.Sources\AIGuiders.Platform.Execution.Sources.csproj" />
+    <ProjectReference Include="..\AIGuiders.Platform.Execution.Sources.File\AIGuiders.Platform.Execution.Sources.File.csproj" />
+    <ProjectReference Include="..\AIGuiders.Platform.Execution.Sources.Json\AIGuiders.Platform.Execution.Sources.Json.csproj" />
     <ProjectReference Include="..\AIGuiders.Platform.IntermediateRepresentation.Presentation\AIGuiders.Platform.IntermediateRepresentation.Presentation.csproj" />
   </ItemGroup>
 </Project>

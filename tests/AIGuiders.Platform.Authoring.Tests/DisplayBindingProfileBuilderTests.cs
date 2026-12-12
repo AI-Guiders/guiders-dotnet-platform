@@ -46,4 +46,26 @@ public sealed class DisplayBindingProfileBuilderTests
         Assert.Equal(2, result.Profile.Bindings[1].Screen.ScreenIndex);
         Assert.Equal(0.25, result.Profile.Bindings[2].Screen.RegionTop);
     }
+
+    [Fact]
+    public void DisplayBindingSources_reads_json_via_execution_sources()
+    {
+        const string json = """
+            {
+              "profileId": "cockpit",
+              "bindings": [
+                { "hostIndex": 0, "screen": "primary" },
+                { "hostIndex": 1, "screen": "index:1" },
+                { "hostIndex": 2, "screen": "ultrawide:0.5,0,0.5,1" }
+              ]
+            }
+            """;
+
+        var profile = DisplayBindingSources.ProfileFromJson(json, "test:json").Load();
+        Assert.Equal("cockpit", profile.ProfileId);
+        Assert.Equal(3, profile.Bindings.Count);
+        Assert.Equal(PhysicalScreenSelectorKind.Primary, profile.Bindings[0].Screen.Kind);
+        Assert.Equal(1, profile.Bindings[1].Screen.ScreenIndex);
+        Assert.Equal(0.5, profile.Bindings[2].Screen.RegionLeft);
+    }
 }
