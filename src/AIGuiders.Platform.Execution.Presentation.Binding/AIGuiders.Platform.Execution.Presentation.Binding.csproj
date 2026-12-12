@@ -3,7 +3,7 @@
     <RootNamespace>AIGuiders.Platform.Execution.Presentation.Binding</RootNamespace>
     <AssemblyName>AIGuiders.Platform.Execution.Presentation.Binding</AssemblyName>
     <PackageId>AIGuiders.Platform.Execution.Presentation.Binding</PackageId>
-    <Description>Runtime display binding profile builder (GUIDERS-ADR-0058 v1 stub).</Description>
+    <Description>Cross-platform runtime display binding, WindowFit geometry, and multi-monitor topology placement resolver.</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\AIGuiders.Platform.Execution.Sources\AIGuiders.Platform.Execution.Sources.csproj" />
