@@ -53,18 +53,8 @@ public static class CorrespondenceRelationIngest
             if (string.IsNullOrWhiteSpace(path) || !seenPaths.Add(path))
                 continue;
 
-            string abs;
-            try
-            {
-                abs = Path.GetFullPath(path);
-            }
-            catch (ArgumentException)
-            {
-                skipped++;
-                continue;
-            }
-
-            if (!File.Exists(abs))
+            var abs = ResolveRegistryFilePath(path, workspaceRootHint);
+            if (abs is null)
                 continue;
 
             var result = TryIngestForFile(updated, abs, workspaceRootHint);
@@ -74,5 +64,52 @@ public static class CorrespondenceRelationIngest
         }
 
         return new IngestResult(updated, materialized, skipped);
+    }
+
+    static string? ResolveRegistryFilePath(string path, string? workspaceRootHint)
+    {
+        if (Path.IsPathRooted(path))
+        {
+            try
+            {
+                var full = Path.GetFullPath(path);
+                return File.Exists(full) ? full : null;
+            }
+            catch (ArgumentException)
+            {
+                return null;
+            }
+        }
+
+        // LogicalPath.Create strips a leading '/' on Unix paths (/tmp/... -> tmp/...).
+        if (Path.DirectorySeparatorChar == '/')
+        {
+            var unixRooted = "/" + path.TrimStart('/');
+            if (File.Exists(unixRooted))
+                return unixRooted;
+        }
+
+        if (!string.IsNullOrWhiteSpace(workspaceRootHint))
+        {
+            try
+            {
+                var underWorkspace = Path.GetFullPath(Path.Combine(workspaceRootHint, path.Replace('/', Path.DirectorySeparatorChar)));
+                if (File.Exists(underWorkspace))
+                    return underWorkspace;
+            }
+            catch (ArgumentException)
+            {
+            }
+        }
+
+        try
+        {
+            var full = Path.GetFullPath(path);
+            return File.Exists(full) ? full : null;
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
     }
 }

@@ -14,13 +14,15 @@ namespace AIGuiders.Platform.Tests;
 
 public sealed class BuildDiagnosticIngestTests
 {
+    static readonly string RepoRoot = Path.Combine(Path.GetTempPath(), "gp-diag-ingest-repo");
+
     static SessionRuntime CreateRuntime(string filePath, string contents)
     {
-        var anchor = LogicalPath.Create(Path.GetFullPath(@"D:\repo\App.slnx"));
+        var anchor = LogicalPath.Create(Path.GetFullPath(Path.Combine(RepoRoot, "App.slnx")));
         var graph = SolutionGraphModule.create(anchor, ListModule.Empty<ProjectNode>(), ListModule.Empty<Relation>());
         var session = SolutionSessionModule.withPhase(LifecyclePhase.Unloaded, SolutionSessionModule.create(anchor, graph));
 
-        var owner = AIGuiders.Platform.Modeling.Ide.Session.ProjectIdModule.create(Path.GetFullPath(@"D:\repo\App.fsproj"));
+        var owner = AIGuiders.Platform.Modeling.Ide.Session.ProjectIdModule.create(Path.GetFullPath(Path.Combine(RepoRoot, "App.fsproj")));
         var fullPath = Path.GetFullPath(filePath);
         FSharpMap<string, ProjectId> ownership = MapModule.OfSeq([Tuple.Create(fullPath, owner)]);
 
@@ -33,7 +35,7 @@ public sealed class BuildDiagnosticIngestTests
     [Fact]
     public void Ingest_mints_DiagnosticRef_in_session_index_not_array_index_stub()
     {
-        const string relativePath = @"D:\repo\src\Foo.fs";
+        var relativePath = Path.Combine(RepoRoot, "src", "Foo.fs");
         var runtime = CreateRuntime(relativePath, "let x = 1");
 
         var result = BuildDiagnosticIngest.Ingest(
