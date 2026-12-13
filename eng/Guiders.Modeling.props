@@ -14,6 +14,8 @@
   <ItemGroup>
     <ProjectReference Condition="'$(UseGuidersModelingCockpitDataBus)' == 'true'"
       Include="$(GuidersFSharpRoot)\src\AIGuiders.Platform.Modeling.Cockpit.DataBus\AIGuiders.Platform.Modeling.Cockpit.DataBus.fsproj" />
+    <ProjectReference Condition="'$(UseGuidersModelingCockpitChannels)' == 'true'"
+      Include="$(GuidersFSharpRoot)\src\AIGuiders.Platform.Modeling.Cockpit.Channels\AIGuiders.Platform.Modeling.Cockpit.Channels.fsproj" />
     <ProjectReference Condition="'$(UseGuidersModelingCockpitCds)' == 'true'"
       Include="$(GuidersFSharpRoot)\src\AIGuiders.Platform.Modeling.Cockpit.Cds\AIGuiders.Platform.Modeling.Cockpit.Cds.fsproj" />
     <ProjectReference Condition="'$(UseGuidersModelingCore)' == 'true'"
