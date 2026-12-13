@@ -73,13 +73,6 @@
     <Project Path="src/AIGuiders.Platform.Execution.Documentation.LinkCheck/AIGuiders.Platform.Execution.Documentation.LinkCheck.csproj" />
     <Project Path="src/AIGuiders.Platform.Execution.Documentation.LinkMutate/AIGuiders.Platform.Execution.Documentation.LinkMutate.csproj" />
     <Project Path="src/AIGuiders.Platform.Execution.Documentation.Reports/AIGuiders.Platform.Execution.Documentation.Reports.csproj" />
-    <Project Path="src/AIGuiders.Platform.InputNotation.All/AIGuiders.Platform.InputNotation.All.csproj" />
-    <Project Path="src/AIGuiders.Platform.InputNotation.Emacs/AIGuiders.Platform.InputNotation.Emacs.csproj" />
-    <Project Path="src/AIGuiders.Platform.InputNotation.KeyGesture/AIGuiders.Platform.InputNotation.KeyGesture.csproj" />
-    <Project Path="src/AIGuiders.Platform.InputNotation.Neovim/AIGuiders.Platform.InputNotation.Neovim.csproj" />
-    <Project Path="src/AIGuiders.Platform.InputNotation.Quarry/AIGuiders.Platform.InputNotation.Quarry.csproj" />
-    <Project Path="src/AIGuiders.Platform.InputNotation.Vim/AIGuiders.Platform.InputNotation.Vim.csproj" />
-    <Project Path="src/AIGuiders.Platform.InputNotation/AIGuiders.Platform.InputNotation.csproj" />
     <Project Path="src/AIGuiders.Platform.Execution.Language.CSharp.Relations/AIGuiders.Platform.Execution.Language.CSharp.Relations.csproj" />
     <Project Path="src/AIGuiders.Platform.Execution.Language.CSharp.Anchors/AIGuiders.Platform.Execution.Language.CSharp.Anchors.csproj" />
     <Project Path="src/AIGuiders.Platform.Execution.Language.Xml.Relations/AIGuiders.Platform.Execution.Language.Xml.Relations.csproj" />
