@@ -1,5 +1,4 @@
 using AIGuiders.Platform.Modeling.Graphs;
-using Microsoft.FSharp.Collections;
 using Microsoft.FSharp.Core;
 
 namespace AIGuiders.Platform.Execution.Graphs.Mermaid;
@@ -32,6 +31,26 @@ public static class GraphBuilder
             }),
             nodes,
             edges);
+    }
+
+    public static Graph<TId, TNode, TEdge> FilterNodes<TId, TNode, TEdge>(
+        Graph<TId, TNode, TEdge> graph,
+        Func<TId, TNode, bool> predicate)
+        where TId : notnull
+    {
+        ArgumentNullException.ThrowIfNull(graph);
+        ArgumentNullException.ThrowIfNull(predicate);
+        return Graph.filterNodes(FuncConvert.FromFunc(predicate), graph);
+    }
+
+    public static Graph<TId, TNode, TEdge> FilterEdges<TId, TNode, TEdge>(
+        Graph<TId, TNode, TEdge> graph,
+        Func<EdgeBinding<TId, TEdge>, bool> predicate)
+        where TId : notnull
+    {
+        ArgumentNullException.ThrowIfNull(graph);
+        ArgumentNullException.ThrowIfNull(predicate);
+        return Graph.filterEdges(FuncConvert.FromFunc(predicate), graph);
     }
 
     public static IReadOnlyList<TId> TopologicalSort<TId, TNode, TEdge>(Graph<TId, TNode, TEdge> graph)
