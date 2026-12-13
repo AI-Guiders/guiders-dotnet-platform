@@ -6,8 +6,8 @@
 #nullable enable
 
 using AIGuiders.Platform.IntermediateRepresentation.Presentation;
-using AttentionDisplayRole = AIGuiders.Platform.Modeling.Gdl.Presentation.AttentionDisplayRole;
-using PhysicalScreenSelectorKind = AIGuiders.Platform.Modeling.Gdl.Presentation.PhysicalScreenSelectorKind;
+using AttentionDisplayRole = AIGuiders.Platform.Modeling.Presentation.AttentionDisplayRole;
+using PhysicalScreenSelectorKind = AIGuiders.Platform.Modeling.Presentation.PhysicalScreenSelectorKind;
 
 namespace AIGuiders.Platform.Execution.Presentation.Binding;
 
@@ -198,6 +198,29 @@ public static class DisplayPlacementResolver
                 };
                 bindings.Add(new DisplayHostBinding(host.HostIndex, PhysicalScreenSelector.ByIndex(target)));
             }
+        }
+        else if (topology.Hosts.Count == 2 && preferredForwardScreenIndex is int prefTwo && prefTwo >= 0 && prefTwo < count && count > 1)
+        {
+            int forwardIdx = -1;
+            for (int i = 0; i < topology.Hosts.Count; i++)
+            {
+                if (topology.Hosts[i].Role == AttentionDisplayRole.Forward)
+                {
+                    forwardIdx = i;
+                    break;
+                }
+            }
+
+            int otherScreen = Enumerable.Range(0, count).First(i => i != forwardScreen);
+            foreach (LogicalDisplayHost host in topology.Hosts)
+            {
+                int target = host.HostIndex == forwardIdx ? forwardScreen : otherScreen;
+                bindings.Add(new DisplayHostBinding(host.HostIndex, PhysicalScreenSelector.ByIndex(target)));
+            }
+        }
+        else if (topology.Hosts.Count == 1 && preferredForwardScreenIndex is int prefOne && prefOne >= 0 && prefOne < count)
+        {
+            bindings.Add(new DisplayHostBinding(topology.Hosts[0].HostIndex, PhysicalScreenSelector.ByIndex(forwardScreen)));
         }
         else
         {

@@ -1,7 +1,7 @@
 #nullable enable
 
 using System.Linq;
-using GdlPresentation = AIGuiders.Platform.Modeling.Gdl.Presentation;
+using PresentationModel = AIGuiders.Platform.Modeling.Presentation;
 
 namespace AIGuiders.Platform.IntermediateRepresentation.Presentation;
 
@@ -14,7 +14,7 @@ public sealed record LogicalDisplayHost(
     IReadOnlyList<string> ChannelStack,
     string ActiveChannel)
 {
-    public GdlPresentation.LogicalDisplayHost ToModel() => new(
+    public PresentationModel.LogicalDisplayHost ToModel() => new(
         HostIndex,
         HostId,
         Role,
@@ -22,7 +22,7 @@ public sealed record LogicalDisplayHost(
         FSharpInterop.ToFSharpList(ChannelStack),
         ActiveChannel);
 
-    public static LogicalDisplayHost FromModel(GdlPresentation.LogicalDisplayHost model) => new(
+    public static LogicalDisplayHost FromModel(PresentationModel.LogicalDisplayHost model) => new(
         model.HostIndex,
         model.HostId,
         model.Role,
@@ -39,12 +39,12 @@ public sealed record PresentationTopology(
 {
     public int HostCount => ToModel().HostCount;
 
-    public GdlPresentation.PresentationTopology ToModel() => new(
+    public PresentationModel.PresentationTopology ToModel() => new(
         Arrangement,
         FSharpInterop.ToFSharpList(Hosts.Select(static host => host.ToModel())),
         SourceWire);
 
-    public static PresentationTopology FromModel(GdlPresentation.PresentationTopology model) => new(
+    public static PresentationTopology FromModel(PresentationModel.PresentationTopology model) => new(
         model.Arrangement,
         FSharpInterop.FromList(model.Hosts).Select(LogicalDisplayHost.FromModel).ToArray(),
         model.SourceWire);
@@ -76,7 +76,7 @@ public sealed partial record PhysicalScreenSelector(
             RegionWidth: width,
             RegionHeight: height);
 
-    public GdlPresentation.PhysicalScreenSelector ToModel() => new(
+    public PresentationModel.PhysicalScreenSelector ToModel() => new(
         Kind,
         FSharpInterop.OptInt(ScreenIndex),
         FSharpInterop.OptString(DeviceName),
@@ -85,7 +85,7 @@ public sealed partial record PhysicalScreenSelector(
         FSharpInterop.OptDouble(RegionWidth),
         FSharpInterop.OptDouble(RegionHeight));
 
-    public static PhysicalScreenSelector FromModel(GdlPresentation.PhysicalScreenSelector model) => new(
+    public static PhysicalScreenSelector FromModel(PresentationModel.PhysicalScreenSelector model) => new(
         model.Kind,
         FSharpInterop.OptInt(model.ScreenIndex),
         FSharpInterop.OptString(model.DeviceName),
@@ -98,11 +98,11 @@ public sealed partial record PhysicalScreenSelector(
 /// <summary>Runtime binding: logical <see cref="LogicalDisplayHost.HostIndex"/> → physical screen.</summary>
 public sealed record DisplayHostBinding(int HostIndex, PhysicalScreenSelector Screen)
 {
-    public GdlPresentation.DisplayHostBinding ToModel() => new(
+    public PresentationModel.DisplayHostBinding ToModel() => new(
         HostIndex,
         Screen.ToModel());
 
-    public static DisplayHostBinding FromModel(GdlPresentation.DisplayHostBinding model) => new(
+    public static DisplayHostBinding FromModel(PresentationModel.DisplayHostBinding model) => new(
         model.HostIndex,
         PhysicalScreenSelector.FromModel(model.Screen));
 }
@@ -112,11 +112,11 @@ public sealed record DisplayBindingProfile(
     string ProfileId,
     IReadOnlyList<DisplayHostBinding> Bindings)
 {
-    public GdlPresentation.DisplayBindingProfile ToModel() => new(
+    public PresentationModel.DisplayBindingProfile ToModel() => new(
         ProfileId,
         Bindings.Select(static binding => binding.ToModel()).ToArray());
 
-    public static DisplayBindingProfile FromModel(GdlPresentation.DisplayBindingProfile model) => new(
+    public static DisplayBindingProfile FromModel(PresentationModel.DisplayBindingProfile model) => new(
         model.ProfileId,
         model.Bindings.Select(DisplayHostBinding.FromModel).ToArray());
 }
