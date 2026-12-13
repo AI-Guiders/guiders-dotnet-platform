@@ -18,6 +18,8 @@
       Include="$(GuidersFSharpRoot)\src\AIGuiders.Platform.Modeling.Cockpit.Cds\AIGuiders.Platform.Modeling.Cockpit.Cds.fsproj" />
     <ProjectReference Condition="'$(UseGuidersModelingCore)' == 'true'"
       Include="$(GuidersFSharpRoot)\src\AIGuiders.Platform.Modeling.Core\AIGuiders.Platform.Modeling.Core.fsproj" />
+    <ProjectReference Condition="'$(UseGuidersModelingGraphs)' == 'true'"
+      Include="$(GuidersFSharpRoot)\src\AIGuiders.Platform.Modeling.Graphs\AIGuiders.Platform.Modeling.Graphs.fsproj" />
     <ProjectReference Condition="'$(UseGuidersModelingPaths)' == 'true'"
       Include="$(GuidersFSharpRoot)\src\AIGuiders.Platform.Modeling.Paths\AIGuiders.Platform.Modeling.Paths.fsproj" />
     <ProjectReference Condition="'$(UseGuidersModelingCatalog)' == 'true'"

@@ -111,6 +111,7 @@
     <Project Path="src/AIGuiders.Platform.Execution.Utilities.Adoption.Sources/AIGuiders.Platform.Execution.Utilities.Adoption.Sources.csproj" />
     <Project Path="src/AIGuiders.Platform.Execution.Utilities.Adoption/AIGuiders.Platform.Execution.Utilities.Adoption.csproj" />
     <Project Path="src/AIGuiders.Platform.Execution.Language/AIGuiders.Platform.Execution.Language.csproj" />
+    <Project Path="src/AIGuiders.Platform.Execution.Graphs.Mermaid/AIGuiders.Platform.Execution.Graphs.Mermaid.csproj" />
     <Project Path="src/AIGuiders.Platform.Language.CSharp/AIGuiders.Platform.Language.CSharp.csproj" />
   </Folder>
   <Folder Name="/tools/">
@@ -133,4 +134,5 @@
   <Project Path="tests/AIGuiders.Platform.Tests/AIGuiders.Platform.Tests.csproj" />
   <Project Path="tests/AIGuiders.Platform.Authoring.Tests/AIGuiders.Platform.Authoring.Tests.csproj" />
   <Project Path="tests/AIGuiders.Platform.Execution.Language.Tests/AIGuiders.Platform.Execution.Language.Tests.csproj" />
+  <Project Path="tests/AIGuiders.Platform.Execution.Graphs.Mermaid.Tests/AIGuiders.Platform.Execution.Graphs.Mermaid.Tests.csproj" />
 </Solution>

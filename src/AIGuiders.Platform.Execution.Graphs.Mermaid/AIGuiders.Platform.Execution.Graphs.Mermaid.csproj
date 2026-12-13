@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <UseGuidersModelingGraphs>true</UseGuidersModelingGraphs>
+    <RootNamespace>AIGuiders.Platform.Execution.Graphs.Mermaid</RootNamespace>
+    <AssemblyName>AIGuiders.Platform.Execution.Graphs.Mermaid</AssemblyName>
+    <Description>Out-of-process Mermaid CLI (mmdc) renderer with pure Modeling.Graphs built-in SVG fallback.</Description>
+    <PackageId>AIGuiders.Platform.Execution.Graphs.Mermaid</PackageId>
+  </PropertyGroup>
+  <Import Project="../../eng/Guiders.Modeling.props" />
+</Project>
