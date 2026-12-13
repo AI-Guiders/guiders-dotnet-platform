@@ -104,10 +104,10 @@ public static class TopologySpecConformance
             }
         }
 
-        if (expect.ChannelStack is not null
-            && !actual.ChannelStack.SequenceEqual(expect.ChannelStack, StringComparer.Ordinal))
+        if (expect.Zones is not null
+            && !actual.Zones.SequenceEqual(expect.Zones, StringComparer.Ordinal))
         {
-            error = $"channelStack expected [{string.Join(", ", expect.ChannelStack)}], got [{string.Join(", ", actual.ChannelStack)}].";
+            error = $"zones expected [{string.Join(", ", expect.Zones)}], got [{string.Join(", ", actual.Zones)}].";
             return false;
         }
 
@@ -152,4 +152,4 @@ public sealed record TopologySpecHost(
     [property: JsonPropertyName("hostId")] string? HostId,
     [property: JsonPropertyName("role")] string? Role,
     [property: JsonPropertyName("compose")] string? Compose,
-    [property: JsonPropertyName("channelStack")] IReadOnlyList<string>? ChannelStack);
+    [property: JsonPropertyName("zones")] IReadOnlyList<string>? Zones);

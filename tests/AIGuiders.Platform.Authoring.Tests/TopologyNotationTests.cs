@@ -75,6 +75,21 @@ public sealed class TopologyNotationTests
     }
 
     [Fact]
+    public void ParseDisplayGroups_preserves_zones_and_weights_without_display_role()
+    {
+        var result = TopologyNotation.ParseDisplayGroups("(0.25P + 0.75F) (M)");
+        Assert.True(result.IsSuccess, result.Error);
+        Assert.Equal(2, result.Groups.Count);
+        Assert.Equal(ZoneComposeKind.Split, result.Groups[0].Compose);
+        Assert.Equal(AttentionDisplayRole.Pfd, result.Groups[0].Slots[0].Zone);
+        Assert.Equal(0.25, result.Groups[0].Slots[0].Weight);
+        Assert.Equal(AttentionDisplayRole.Forward, result.Groups[0].Slots[1].Zone);
+        Assert.Equal(0.75, result.Groups[0].Slots[1].Weight);
+        Assert.Equal(AttentionDisplayRole.Mfd, result.Groups[1].Slots[0].Zone);
+        Assert.Null(result.Groups[1].Slots[0].Weight);
+    }
+
+    [Fact]
     public void Parse_one_of_single_top_level()
     {
         var result = TopologyNotation.Parse("(F/P/M)");
@@ -83,7 +98,7 @@ public sealed class TopologyNotationTests
         var host = Assert.Single(result.Topology.Hosts);
         Assert.Equal(AttentionDisplayRole.PmOneOf, host.Role);
         Assert.Equal(ZoneComposeKind.OneOf, host.Compose);
-        Assert.Equal(["f", "p", "m"], host.ChannelStack);
+        Assert.Equal(["f", "p", "m"], host.Zones);
     }
 
     [Fact]

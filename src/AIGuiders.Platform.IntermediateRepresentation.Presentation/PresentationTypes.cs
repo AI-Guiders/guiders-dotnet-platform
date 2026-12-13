@@ -11,24 +11,24 @@ public sealed record LogicalDisplayHost(
     string HostId,
     AttentionDisplayRole Role,
     ZoneComposeKind Compose,
-    IReadOnlyList<string> ChannelStack,
-    string ActiveChannel)
+    IReadOnlyList<string> Zones,
+    string ActiveZone)
 {
     public PresentationModel.LogicalDisplayHost ToModel() => new(
         HostIndex,
         HostId,
         Role,
         Compose,
-        FSharpInterop.ToFSharpList(ChannelStack),
-        ActiveChannel);
+        FSharpInterop.ToFSharpList(Zones),
+        ActiveZone);
 
     public static LogicalDisplayHost FromModel(PresentationModel.LogicalDisplayHost model) => new(
         model.HostIndex,
         model.HostId,
         model.Role,
         model.Compose,
-        FSharpInterop.FromList(model.ChannelStack),
-        model.ActiveChannel);
+        FSharpInterop.FromList(model.Zones),
+        model.ActiveZone);
 }
 
 /// <summary>Semantic topology from <c>.deck</c> — CDS and surfaces consume this, not raw strings.</summary>

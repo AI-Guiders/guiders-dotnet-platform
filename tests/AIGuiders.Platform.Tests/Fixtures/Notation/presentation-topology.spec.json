@@ -30,7 +30,7 @@
         "arrangement": "SingleHostOneOf",
         "hostCount": 1,
         "hosts": [
-          { "hostIndex": 0, "role": "PmOneOf", "compose": "OneOf", "channelStack": ["f", "p", "m"] }
+          { "hostIndex": 0, "role": "PmOneOf", "compose": "OneOf", "zones": ["f", "p", "m"] }
         ]
       }
     }

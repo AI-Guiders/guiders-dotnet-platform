@@ -55,7 +55,7 @@
           "type": "string",
           "enum": ["Split", "OneOf"]
         },
-        "channelStack": {
+        "zones": {
           "type": "array",
           "items": { "type": "string", "minLength": 1 }
         }
