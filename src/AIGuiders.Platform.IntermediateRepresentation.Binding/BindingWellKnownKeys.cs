@@ -1,6 +1,6 @@
 #nullable enable
 
-using GdlBinding = AIGuiders.Platform.Modeling.Gdl.Command.Binding;
+using GdlBinding = AIGuiders.Platform.Modeling.Command.Binding;
 
 namespace AIGuiders.Platform.IntermediateRepresentation.Binding;
 

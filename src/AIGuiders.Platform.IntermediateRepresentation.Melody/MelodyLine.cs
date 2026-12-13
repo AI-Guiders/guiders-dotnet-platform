@@ -1,7 +1,7 @@
 #nullable enable
 
 using AIGuiders.Platform.Modeling.Notations.Argument;
-using GdlMelody = AIGuiders.Platform.Modeling.Gdl.Command.Melody;
+using GdlMelody = AIGuiders.Platform.Modeling.Command.Melody;
 
 namespace AIGuiders.Platform.IntermediateRepresentation.Melody;
 

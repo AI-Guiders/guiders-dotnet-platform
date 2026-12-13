@@ -56,12 +56,12 @@
       Include="$(GuidersFSharpRoot)\src\AIGuiders.Platform.Modeling.CodeCenter\AIGuiders.Platform.Modeling.CodeCenter.fsproj" />
     <ProjectReference Condition="'$(UseGuidersModelingIdeSessionPortsDotNet)' == 'true'"
       Include="$(GuidersFSharpRoot)\src\AIGuiders.Platform.Modeling.Ide.Session.Ports.DotNet\AIGuiders.Platform.Modeling.Ide.Session.Ports.DotNet.fsproj" />
-    <ProjectReference Condition="'$(UseGuidersModelingGdlCommand)' == 'true'"
-      Include="$(GuidersFSharpRoot)\src\AIGuiders.Platform.Modeling.Gdl.Command\AIGuiders.Platform.Modeling.Gdl.Command.fsproj" />
-    <ProjectReference Condition="'$(UseGuidersModelingGdlCommandBinding)' == 'true'"
-      Include="$(GuidersFSharpRoot)\src\AIGuiders.Platform.Modeling.Gdl.Command.Binding\AIGuiders.Platform.Modeling.Gdl.Command.Binding.fsproj" />
-    <ProjectReference Condition="'$(UseGuidersModelingGdlCommandMelody)' == 'true'"
-      Include="$(GuidersFSharpRoot)\src\AIGuiders.Platform.Modeling.Gdl.Command.Melody\AIGuiders.Platform.Modeling.Gdl.Command.Melody.fsproj" />
+    <ProjectReference Condition="'$(UseGuidersModelingCommand)' == 'true'"
+      Include="$(GuidersFSharpRoot)\src\AIGuiders.Platform.Modeling.Command\AIGuiders.Platform.Modeling.Command.fsproj" />
+    <ProjectReference Condition="'$(UseGuidersModelingCommandBinding)' == 'true'"
+      Include="$(GuidersFSharpRoot)\src\AIGuiders.Platform.Modeling.Command.Binding\AIGuiders.Platform.Modeling.Command.Binding.fsproj" />
+    <ProjectReference Condition="'$(UseGuidersModelingCommandMelody)' == 'true'"
+      Include="$(GuidersFSharpRoot)\src\AIGuiders.Platform.Modeling.Command.Melody\AIGuiders.Platform.Modeling.Command.Melody.fsproj" />
     <ProjectReference Condition="'$(UseGuidersModelingAgent)' == 'true'"
       Include="$(GuidersFSharpRoot)\src\AIGuiders.Platform.Modeling.Agent\AIGuiders.Platform.Modeling.Agent.fsproj" />
     <ProjectReference Condition="'$(UseGuidersModelingDocumentationCorrespondence)' == 'true'"
@@ -80,8 +80,6 @@
       Include="$(GuidersFSharpRoot)\src\AIGuiders.Platform.Modeling.CommandPlane\AIGuiders.Platform.Modeling.CommandPlane.fsproj" />
     <ProjectReference Condition="'$(UseGuidersModelingPresentation)' == 'true'"
       Include="$(GuidersFSharpRoot)\src\AIGuiders.Platform.Modeling.Presentation\AIGuiders.Platform.Modeling.Presentation.fsproj" />
-    <ProjectReference Condition="'$(UseGuidersModelingGdlPresentation)' == 'true'"
-      Include="$(GuidersFSharpRoot)\src\AIGuiders.Platform.Modeling.Gdl.Presentation\AIGuiders.Platform.Modeling.Gdl.Presentation.fsproj" />
     <ProjectReference Condition="'$(UseGuidersModelingGdlParseCatalog)' == 'true'"
       Include="$(GuidersFSharpRoot)\src\AIGuiders.Platform.Modeling.Gdl.Parse.Catalog\AIGuiders.Platform.Modeling.Gdl.Parse.Catalog.fsproj" />
     <ProjectReference Condition="'$(UseGuidersModelingNavigation)' == 'true'"

@@ -2,7 +2,7 @@
 
 using System.Collections.Generic;
 using AIGuiders.Platform.Modeling.Notations.Argument;
-using GdlCommand = AIGuiders.Platform.Modeling.Gdl.Command;
+using GdlCommand = AIGuiders.Platform.Modeling.Command;
 
 namespace AIGuiders.Platform.IntermediateRepresentation.Command;
 

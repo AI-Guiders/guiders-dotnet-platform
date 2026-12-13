@@ -1,11 +1,11 @@
 #nullable enable
 
-using GdlCommand = AIGuiders.Platform.Modeling.Gdl.Command;
+using GdlCommand = AIGuiders.Platform.Modeling.Command;
 
 namespace AIGuiders.Platform.IntermediateRepresentation.Command;
 
 /// <summary>
-/// GUIDERS-FSHARP-ADR-0003 §4.3 cutover factories — row SSOT: Modeling.Gdl.Command.CatalogRouteEntry.
+/// GUIDERS-FSHARP-ADR-0003 §4.3 cutover factories — row SSOT: Modeling.Command.CatalogRouteEntry.
 /// </summary>
 public static class CatalogRouteEntry
 {

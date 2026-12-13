@@ -1,11 +1,11 @@
 #nullable enable
 
-using GdlMelody = AIGuiders.Platform.Modeling.Gdl.Command.Melody;
+using GdlMelody = AIGuiders.Platform.Modeling.Command.Melody;
 
 namespace AIGuiders.Platform.IntermediateRepresentation.Melody;
 
 /// <summary>
-/// GUIDERS-FSHARP-ADR-0003 §4.3 cutover: SSOT via <see cref="ToModel"/> (Modeling.Gdl.Command.Melody).
+/// GUIDERS-FSHARP-ADR-0003 §4.3 cutover: SSOT via <see cref="ToModel"/> (Modeling.Command.Melody).
 /// </summary>
 public sealed class MelodyDescriptor
 {

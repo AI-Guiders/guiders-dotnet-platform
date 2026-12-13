@@ -1,11 +1,11 @@
 #nullable enable
 
-using GdlBinding = AIGuiders.Platform.Modeling.Gdl.Command.Binding;
+using GdlBinding = AIGuiders.Platform.Modeling.Command.Binding;
 
 namespace AIGuiders.Platform.IntermediateRepresentation.Binding;
 
 /// <summary>
-/// GUIDERS-FSHARP-ADR-0003 §4.3 cutover: core fields SSOT via <see cref="ToModel"/> (Modeling.Gdl.Command.Binding).
+/// GUIDERS-FSHARP-ADR-0003 §4.3 cutover: core fields SSOT via <see cref="ToModel"/> (Modeling.Command.Binding).
 /// </summary>
 public sealed class BindingDescriptor
 {

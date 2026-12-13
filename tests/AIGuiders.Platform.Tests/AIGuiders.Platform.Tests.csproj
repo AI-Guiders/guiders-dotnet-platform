@@ -6,7 +6,7 @@
     <UseGuidersModelingCore>true</UseGuidersModelingCore>
     <UseGuidersModelingCatalog>true</UseGuidersModelingCatalog>
     <UseGuidersModelingCockpitCds>true</UseGuidersModelingCockpitCds>
-    <UseGuidersModelingGdlCommand>true</UseGuidersModelingGdlCommand>
+    <UseGuidersModelingCommand>true</UseGuidersModelingCommand>
     <UseGuidersModelingRouting>true</UseGuidersModelingRouting>
     <UseGuidersModelingRelations>true</UseGuidersModelingRelations>
     <UseGuidersModelingIdeSession>true</UseGuidersModelingIdeSession>

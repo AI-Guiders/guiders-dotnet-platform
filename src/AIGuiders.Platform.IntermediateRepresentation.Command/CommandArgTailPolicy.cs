@@ -1,11 +1,11 @@
 #nullable enable
 
-using GdlCommand = AIGuiders.Platform.Modeling.Gdl.Command;
+using GdlCommand = AIGuiders.Platform.Modeling.Command;
 
 namespace AIGuiders.Platform.IntermediateRepresentation.Command;
 
 /// <summary>
-/// GUIDERS-FSHARP-ADR-0003 §4.3 cutover facade — SSOT: Modeling.Gdl.Command.CommandArgTailPolicy.
+/// GUIDERS-FSHARP-ADR-0003 §4.3 cutover facade — SSOT: Modeling.Command.CommandArgTailPolicy.
 /// </summary>
 public static class CommandArgTailPolicy
 {

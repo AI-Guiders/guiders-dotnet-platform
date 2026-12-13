@@ -1,2 +1,2 @@
 global using AIGuiders.Platform.IntermediateRepresentation.Binding;
-global using BindingDocumentFormat = AIGuiders.Platform.Modeling.Gdl.Command.Binding.BindingDocumentFormat;
+global using BindingDocumentFormat = AIGuiders.Platform.Modeling.Command.Binding.BindingDocumentFormat;

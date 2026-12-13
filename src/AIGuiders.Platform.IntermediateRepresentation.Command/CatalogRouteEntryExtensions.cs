@@ -1,6 +1,6 @@
 #nullable enable
 
-using GdlCommand = AIGuiders.Platform.Modeling.Gdl.Command;
+using GdlCommand = AIGuiders.Platform.Modeling.Command;
 
 namespace AIGuiders.Platform.IntermediateRepresentation.Command;
 

@@ -1,1 +1,1 @@
-global using CommandDocumentFormat = AIGuiders.Platform.Modeling.Gdl.Command.CommandDocumentFormat;
+global using CommandDocumentFormat = AIGuiders.Platform.Modeling.Command.CommandDocumentFormat;
