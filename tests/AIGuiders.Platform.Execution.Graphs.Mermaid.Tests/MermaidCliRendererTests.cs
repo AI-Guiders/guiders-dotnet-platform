@@ -12,20 +12,18 @@ public sealed class MermaidCliRendererTests
     private sealed record EdgeDto(string From, string To, string Label);
 
     private static Graph<string, NodeDto, EdgeDto> CreateSampleGraph() =>
-        Graph.create(
-            FuncConvert.FromFunc<NodeDto, string>(n => n.Id),
-            FuncConvert.FromFunc<EdgeDto, Tuple<string, string>>(e => Tuple.Create(e.From, e.To)),
-            new[]
-            {
+        GraphBuilder.Create(
+            (NodeDto n) => n.Id,
+            (EdgeDto e) => (e.From, e.To),
+            [
                 new NodeDto("src", "Source"),
                 new NodeDto("tr", "Transform"),
                 new NodeDto("slot", "Slot"),
-            },
-            new[]
-            {
+            ],
+            [
                 new EdgeDto("src", "tr", "raw"),
                 new EdgeDto("tr", "slot", "rows"),
-            });
+            ]);
 
     [Fact]
     public async Task RenderMermaidAsync_invokes_runner_with_expected_args_and_cleans_workdir()
