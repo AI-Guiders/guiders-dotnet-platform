@@ -5,7 +5,7 @@
 | **Status** | **Accepted** (architecture charter; implementation Phase 0) |
 | **Date** | 2026-09-17 |
 | **Tags** | #guiders #federation #language-profile #concept-graph #code-center #language-intelligence #gdl #modeling #profile-island #flavour |
-| **Related** | [0025](./GUIDERS-ADR-0025-language-intelligence-boundary.md) · [0059](./GUIDERS-ADR-0059-gdl-hyperlane.md) · [0061](./GUIDERS-ADR-0061-language-resolver-center.md) · [0063](./GUIDERS-ADR-0063-anchors-federation-reincarnation.md) · [0066](./GUIDERS-ADR-0066-code-center-federation-product.md) · [0048](./GUIDERS-ADR-0048-authoring-quarry-family.md) · [0064](./GUIDERS-ADR-0064-config-gdl-quarry-family.md) · [0032](./GUIDERS-ADR-0032-conformance-obligations-policy-specs.md) · [DASHSPEC-ADR-0006](https://github.com/AI-Guiders/dash-spec/blob/develop/design/DASHSPEC-ADR-0006-sql-datasource-and-sqldialect.md) · [DASHSPEC-ADR-0051](https://github.com/AI-Guiders/dash-spec/blob/develop/design/DASHSPEC-ADR-0051-language-affinity-modeling-execution.md) · [STUDIO-ADR-0002](https://github.com/AI-Guiders/dash-spec-studio/blob/main/design/STUDIO-ADR-0002-component-model-and-navigation.md) · [TomlCheck (guiders-assist)](https://github.com/AI-Guiders/guiders-assist/tree/main/src/AIGuiders.DotnetTools.TomlCheck) · [GUIDERS-FSHARP-ADR-0002](https://github.com/AI-Guiders/guiders-fsharp/blob/main/docs/adr/GUIDERS-FSHARP-ADR-0002-model-guild-fsharp-ownership.md) · [Constitution](../GUIDERS-FEDERATION-CONSTITUTION.md) |
+| **Related** | [0025](./GUIDERS-ADR-0025-language-intelligence-boundary.md) · [0059](./GUIDERS-ADR-0059-gdl-hyperlane.md) · [0061](./GUIDERS-ADR-0061-language-resolver-center.md) · [0063](./language-intelligence/anchors/federation-reincarnation.md) · [0066](./GUIDERS-ADR-0066-code-center-federation-product.md) · [0048](./GUIDERS-ADR-0048-authoring-quarry-family.md) · [0064](./GUIDERS-ADR-0064-config-gdl-quarry-family.md) · [0032](./GUIDERS-ADR-0032-conformance-obligations-policy-specs.md) · [DASHSPEC-ADR-0006](https://github.com/AI-Guiders/dash-spec/blob/develop/design/DASHSPEC-ADR-0006-sql-datasource-and-sqldialect.md) · [DASHSPEC-ADR-0051](https://github.com/AI-Guiders/dash-spec/blob/develop/design/DASHSPEC-ADR-0051-language-affinity-modeling-execution.md) · [STUDIO-ADR-0002](https://github.com/AI-Guiders/dash-spec-studio/blob/main/design/STUDIO-ADR-0002-component-model-and-navigation.md) · [TomlCheck (guiders-assist)](https://github.com/AI-Guiders/guiders-assist/tree/main/src/AIGuiders.DotnetTools.TomlCheck) · [GUIDERS-FSHARP-ADR-0002](https://github.com/AI-Guiders/guiders-fsharp/blob/main/docs/adr/GUIDERS-FSHARP-ADR-0002-model-guild-fsharp-ownership.md) · [Constitution](../GUIDERS-FEDERATION-CONSTITUTION.md) |
 
 ## Context
 
@@ -16,7 +16,7 @@ Federation hosts edit **many language families** — md, yaml, toml, html, xml, 
 | Parser / lexer | planet or adapter | Duplicated surface logic |
 | Formatter | separate module | Rules drift from parser |
 | Highlighter / classify | TextMate or ad-hoc | Not tied to stable node ids |
-| Anchor / locus | bracket wire or line/col | Fragile ([0063](./GUIDERS-ADR-0063-anchors-federation-reincarnation.md)) |
+| Anchor / locus | bracket wire or line/col | Fragile ([0063](./language-intelligence/anchors/federation-reincarnation.md)) |
 | Diagram / tree view | one-off UI | Second parser, second model |
 
 [Code Center](./GUIDERS-ADR-0066-code-center-federation-product.md) requires a **revision-stable graph** shared by all projections. [LRC](./GUIDERS-ADR-0061-language-resolver-center.md) covers **workspace verbs** on GPL backends; it does **not** define how structural languages (md, xml, block DSL) express concepts, invariants, or cross-projection rules.
@@ -76,7 +76,7 @@ text ──parse(SerializeRules)──► ConceptGraph(doc_id, r)
 | **ConceptGraph** | Root + index; bumps `surface_version` on structural edit |
 | **InvariantLaw** | `ConceptGraph → Diagnostic[]` (pure; no IO) |
 
-`NodeId` assignment follows [0063](./GUIDERS-ADR-0063-anchors-federation-reincarnation.md) §3 — stable within `(doc_id, surface_version)`.
+`NodeId` assignment follows [0063](./language-intelligence/anchors/federation-reincarnation.md) §3 — stable within `(doc_id, surface_version)`.
 
 ### 3. SurfaceFamily (federation sum — aligns DocumentSurface)
 
@@ -100,7 +100,7 @@ Each `SurfaceFamily` has its own `ProfileId`, ontology, and law set. `YamlMappin
 
 `FlavourRef` selects a dialect **within** one family (`yaml-1.2`, `toml-1.1`, `tsql`, `postgres`, …).
 
-`DocumentSurface` in [0063](./GUIDERS-ADR-0063-anchors-federation-reincarnation.md) **maps 1:1** to `SurfaceFamily` for anchor resolve; Language Profile adds **ontology + laws + flavour + islands** beneath the surface label.
+`DocumentSurface` in [0063](./language-intelligence/anchors/federation-reincarnation.md) **maps 1:1** to `SurfaceFamily` for anchor resolve; Language Profile adds **ontology + laws + flavour + islands** beneath the surface label.
 
 ### 4. Three language classes (honest ResolveTier)
 
@@ -256,7 +256,7 @@ Given `ConceptGraph` at revision `r`, these **SHOULD** be implementations of the
 | **Format** | layout visitor respecting `InvariantLaws` + serialize policy (e.g. `end` at opener depth = law, not formatter hack) |
 | **Outline / tree projection** | filter + order on `ConceptOntology` |
 | **Diagram projection** | visitor on Semantic-reachable concepts |
-| **Anchor resolve** | `TreeNode` / `CodeSymbol` → `Locus` via graph index ([0063](./GUIDERS-ADR-0063-anchors-federation-reincarnation.md)) |
+| **Anchor resolve** | `TreeNode` / `CodeSymbol` → `Locus` via graph index ([0063](./language-intelligence/anchors/federation-reincarnation.md)) |
 | **Mutate** | graph txn → `surface_version++` → re-serialize affected spans; LanguageIntelligence applies |
 
 Text is **one serialization projection**, not the master rule store.
@@ -293,7 +293,7 @@ CodeCenterHost + projections Text, Diagram, Tree, Form, Preview
 | Layer | Package (target) | Owner |
 |-------|------------------|-------|
 | Profile schema + laws | `Platform.Modeling.LanguageProfile` | guiders-fsharp |
-| Anchors + surfaces | `Platform.Modeling.LanguageIntelligence.Anchors` | guiders-fsharp ([0063](./GUIDERS-ADR-0063-anchors-federation-reincarnation.md) A1) |
+| Anchors + surfaces | `Platform.Modeling.LanguageIntelligence.Anchors` | guiders-fsharp ([0063](./language-intelligence/anchors/federation-reincarnation.md) A1) |
 | Session + projections | `Platform.Modeling.CodeCenter` | guiders-fsharp ([0066](./GUIDERS-ADR-0066-code-center-federation-product.md)) |
 | Doc-scope Λ replay | `LedgerEntryDoc` + `RePlannableThetaRegistry` | CodeCenter doc slice @ ide-session §2.12; structural completion visitor |
 | Planet ontology | e.g. `DashSpec.Modeling.Parse` / `DashSpec.Modeling.LanguageEditor` | planet |

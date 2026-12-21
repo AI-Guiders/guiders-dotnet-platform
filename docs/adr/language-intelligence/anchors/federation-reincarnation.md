@@ -1,11 +1,153 @@
-# GUIDERS-ADR-0063: Anchors — Federation reincarnation (v2)
+---
+type: ADR
+schema_version: 2
+title: 'Anchors — Federation reincarnation'
+description: >-
+  Federation entity model for the edit locus: semantic-first anchors, per-surface
+  resolvers, RelationSpec as the SSOT — superseding the AnchorIntent era.
+status: accepted
+language: en-US
+tags: [adr, federation, anchor, language-intelligence, edit-plane, buffer, sniper]
 
-| | |
-|---|---|
-| **Status** | Accepted (architecture); **v1 entity semantics superseded by §9–§10** (RelationSpec era, 2026-09-17); **v2 (2026-12-21, docs-only): §11 documents the as-built planet dispatch from a code audit — §10 remains the normative TO-BE** |
-| **Date** | 2026-09-02 · updated 2026-12-21 (v2) |
-| **Tags** | #guiders #federation #anchor #language-intelligence #edit-plane #buffer #sniper #first-class |
-| **Related** | [GUIDERS-ADR-0025](./GUIDERS-ADR-0025-language-intelligence-boundary.md) · [GUIDERS-ADR-0026](./GUIDERS-ADR-0026-notations-bracket-branch.md) · [GUIDERS-ADR-0027](./GUIDERS-ADR-0027-mdlinker-doc-anchor-check.md) · [GUIDERS-ADR-0061](./GUIDERS-ADR-0061-language-resolver-center.md) · [GUIDERS-ADR-0062](./GUIDERS-ADR-0062-ide-solution-session-orchestrator.md) · [GUIDERS-ADR-0066](./GUIDERS-ADR-0066-code-center-federation-product.md) · [GUIDERS-ADR-0067](./GUIDERS-ADR-0067-language-profile-federation-model.md) · [CDP BUF-001](https://github.com/AI-Guiders/agent-notes/blob/main/knowledge/work/projects/door-to-singularity/cdp-mcp/subprojects/cdp-buffer-v1-known-gaps.md) · [Constitution](../GUIDERS-FEDERATION-CONSTITUTION.md) |
+dod:
+  domain: language-intelligence
+  object: anchors
+  decision: federation-reincarnation
+aliases:
+  - GUIDERS-ADR-0063
+
+boundaries:
+  why: >-
+    The bracket wire `[F:…;M:…]` was taxed as the entity, line/`L:` was the default edit
+    address, and `set_text` shipped whole-file blobs over MCP (BUF-001): large documents
+    killed the transport, and per-planet dialects had no shared locus contract.
+  when: >-
+    Applies to anchor resolve and edit-plane design across federation planets (CDP, CIDE,
+    Code Center). Line/`L:` remains a compatibility facet for non-semantic files and peek
+    chains; §1–§7 stay historical for migration context, not normative.
+  where:
+    include:
+      - 'guiders-platform/src/AIGuiders.Platform.Execution.LanguageIntelligence*/**'
+      - 'guiders-core/src/Cdp.ScriptableIde/**'
+      - 'cdp-mcp/**'
+    exclude: []
+
+decision:
+  what: >-
+    Anchors are semantic-first: typed intent resolves per document surface through
+    per-family resolvers into a Locus; `RelationSpec` plus graph `Relation` are the
+    federation SSOT (§10) and the bracket wire stays a projection; the CDP planet keeps
+    one resolver per language family with incident-forged refusals and a resolve-report
+    contract (§11).
+  trade_off: >-
+    The buffer host maintains surface_version and a node index; dual transport (JSON +
+    bracket) survives during migration; resolvers currently live planet-side (CdpMcp) as
+    shims until the Execution adapters land, and product phases A2–A5 stay paused until
+    the split-audit checklist (R5) closes.
+
+alternatives:
+  - id: bracket-as-entity
+    option: >-
+      Keep the bracket wire as the anchor entity (pre-Federation agent mental model).
+    why: >-
+      Taxes the wire as the thing, not the anchor, and leaves no shared locus contract
+      across planets (kj note «anchor-not-bracket»).
+  - id: line-as-default
+    option: 'Line/`L:` as the default edit address.'
+    why: >-
+      Fragile against any edit above the target, ignores the typed DocumentSurface, and
+      is declared model degradation for code (2026-07-23).
+  - id: x-axis-csproj-lift
+    option: '`X:` path axis for the csproj lift.'
+    why: >-
+      Pre-platform wire; allowed only inside legacy profile resolution for XmlSurface.
+  - id: set-text-blob-mutate
+    option: 'Whole-file `set_text` blobs as the mutate transport.'
+    why: >-
+      BUF-001: large documents kill the MCP transport; the edit plane must speak ops,
+      not blobs.
+
+invariants:
+  - id: anchors.semantic-first-line-fallback
+    rule: >-
+      Semantic address is THE address; `L:` (line_literal) is a fallback facet only for
+      non-semantic files and peek chains; line-number edits on code are declared model
+      degradation (2026-07-23).
+    enforcement: manual
+  - id: anchors.family-per-language-resolver
+    rule: >-
+      Anchor dispatch runs one resolver per language family; a language/family mismatch
+      is a hard `axes_mismatch` error, never a guess.
+    enforcement: test
+  - id: anchors.incident-forged-refusals
+    rule: >-
+      Every silent-wipe-class operation keeps its refusal guard, and the guard cites the
+      incident that created it (ADX-HX-002, 2026-11-09 whole-file wipe, SoftFL).
+    enforcement: manual
+  - id: anchors.resolve-report-contract
+    rule: >-
+      Every anchor edit returns { family, wire, resolve, place, range } so the caller can
+      verify how the anchor resolved before trusting the outcome.
+    enforcement: test
+  - id: anchors.bracket-wireprojection-not-ssot
+    rule: >-
+      The bracket wire is a projection; `RelationSpec` (JSON) is the federation SSOT, and
+      legacy `F:/M:/L:` parse only at the boundary (§10.3).
+    enforcement: manual
+  - id: anchors.no-regex-document-mutate
+    rule: >-
+      Markdown/XML mutate goes through parsed ASTs (DocumentSurface), never a regex SSOT.
+    enforcement: manual
+
+supersedes: []
+superseded_by: []
+depends_on:
+  - GUIDERS-ADR-0025
+  - GUIDERS-ADR-0061
+implementation_after: []
+related:
+  - target: GUIDERS-ADR-0026
+    kind: complements
+  - target: GUIDERS-ADR-0027
+    kind: complements
+  - target: GUIDERS-ADR-0062
+    kind: complements
+  - target: GUIDERS-ADR-0066
+    kind: complements
+  - target: GUIDERS-ADR-0067
+    kind: complements
+
+code_correspondence:
+  anchors:
+    - anchor:
+        family: code
+        file: ../../../../../cdp-mcp/DocumentAnchorEdit.cs
+        member: DocumentAnchorEdit
+      role: subject
+      invariants: [anchors.family-per-language-resolver, anchors.resolve-report-contract, anchors.incident-forged-refusals]
+    - anchor:
+        family: code
+        file: ../../../../../guiders-core/src/Cdp.ScriptableIde/BracketLocate.cs
+        member: BracketLocate
+      role: subject
+      invariants: [anchors.semantic-first-line-fallback, anchors.bracket-wireprojection-not-ssot]
+    - anchor:
+        family: code
+        file: ../../../../src/AIGuiders.Platform.Execution.LanguageIntelligence.Relations/BracketResolveBoundary.cs
+        member: BracketResolveBoundary
+      role: subject
+      invariants: [anchors.bracket-wireprojection-not-ssot]
+    - anchor:
+        family: code
+        file: ../../../../../guiders-core/src/AgentNotes.Core/NotesStorage.HeadingSections.cs
+        member: NotesStorage
+      role: markdown-prior-art
+      invariants: [anchors.no-regex-document-mutate]
+---
+
+# Anchors — Federation reincarnation
+
+> Alias: **GUIDERS-ADR-0063**. Normative contract for the edit locus: **§10** (RelationSpec era). The structured model (boundaries, decision, alternatives, invariants, code correspondence) lives in the YAML frontmatter; numbered sections below keep their §-numbers because they are externally referenced (§3, §10.3).
 
 ## Context
 
@@ -359,7 +501,7 @@ Gestural bypass: squiggle → `Diag`; sniper → `CodeEdit`; MdLinker → `DocTo
 
 ---
 
-## 11. As-built CDP anchor dispatch (v2, 2026-12-21 code audit)
+## 11. As-built CDP anchor dispatch (2026-12-21 code audit)
 
 This section documents the anchor resolve/apply architecture **as implemented** in the CDP planet, audited from source (not from prose docs): dispatch `cdp-mcp/DocumentAnchorEdit.cs`, façade `guiders-core/src/Cdp.ScriptableIde/BracketLocate.cs`, wire boundary `guiders-platform/src/AIGuiders.Platform.Execution.LanguageIntelligence.Relations/BracketResolveBoundary.cs`. Docs-only revision — no code changed by it. It confirms the §10.4 per-surface resolver pattern at the planet boundary and lists the pre-Federation shims that remain.
 

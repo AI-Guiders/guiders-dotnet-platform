@@ -14,7 +14,7 @@ Columns:
 |-----|----------|----------------|------------------|
 | [0062](./GUIDERS-ADR-0062-ide-solution-session-orchestrator.md) | Accepted | In progress | Phase 1b–2 shipped; ports open |
 | [0061](./GUIDERS-ADR-0061-language-resolver-center.md) | Accepted | In progress | CDP-0208 host |
-| [0063](./GUIDERS-ADR-0063-anchors-federation-reincarnation.md) | Accepted | — | Phase 0 architecture |
+| [0063](./language-intelligence/anchors/federation-reincarnation.md) | Accepted | — | v2 (DOD) 2026-12-21; §10 RelationSpec normative; as-built §11 |
 | [0060](./GUIDERS-ADR-0060-platform-execution-phase-d-cockpit.md) | Accepted | Implemented | Cockpit rename + DataBus |
 | [0059](./GUIDERS-ADR-0059-gdl-hyperlane.md) | Accepted | In progress | Signage + partial quarries |
 | [0025](./GUIDERS-ADR-0025-language-intelligence-boundary.md) | Accepted | In progress | Phase 0 migration |

@@ -5,7 +5,7 @@
 | **Status** | **Accepted** (product charter; implementation Phase 0) |
 | **Date** | 2026-09-17 |
 | **Tags** | #guiders #federation #code-center #surface #projection #language-intelligence #avalonedit #editor |
-| **Related** | [0025](./GUIDERS-ADR-0025-language-intelligence-boundary.md) · [0021](./GUIDERS-ADR-0021-notations-quarry-family.md) · [0061](./GUIDERS-ADR-0061-language-resolver-center.md) · [0062](./GUIDERS-ADR-0062-ide-solution-session-orchestrator.md) · [0063](./GUIDERS-ADR-0063-anchors-federation-reincarnation.md) · [0067](./GUIDERS-ADR-0067-language-profile-federation-model.md) · [0055](https://github.com/AI-Guiders/guiders-wpf/blob/main/docs/adr/GUIDERS-ADR-0055-surface-wpf-guild-deck-authoring.md) · [STUDIO-ADR-0005](https://github.com/AI-Guiders/dash-spec-studio/blob/main/design/STUDIO-ADR-0005-model-first-language-editor.md) · [Constitution](../GUIDERS-FEDERATION-CONSTITUTION.md) |
+| **Related** | [0025](./GUIDERS-ADR-0025-language-intelligence-boundary.md) · [0021](./GUIDERS-ADR-0021-notations-quarry-family.md) · [0061](./GUIDERS-ADR-0061-language-resolver-center.md) · [0062](./GUIDERS-ADR-0062-ide-solution-session-orchestrator.md) · [0063](./language-intelligence/anchors/federation-reincarnation.md) · [0067](./GUIDERS-ADR-0067-language-profile-federation-model.md) · [0055](https://github.com/AI-Guiders/guiders-wpf/blob/main/docs/adr/GUIDERS-ADR-0055-surface-wpf-guild-deck-authoring.md) · [STUDIO-ADR-0005](https://github.com/AI-Guiders/dash-spec-studio/blob/main/design/STUDIO-ADR-0005-model-first-language-editor.md) · [Constitution](../GUIDERS-FEDERATION-CONSTITUTION.md) |
 
 ## Context
 
@@ -13,7 +13,7 @@ Federation hosts still treat **plain text + AvalonEdit** as the default “edito
 
 | Habit | Problem |
 |-------|---------|
-| Text buffer = SSOT | Large-doc MCP transport; no stable node ids ([0063](./GUIDERS-ADR-0063-anchors-federation-reincarnation.md) §Context) |
+| Text buffer = SSOT | Large-doc MCP transport; no stable node ids ([0063](./language-intelligence/anchors/federation-reincarnation.md) §Context) |
 | One visual = one file | Diagrams, trees, forms are second-class or duplicate parsing |
 | AvalonEdit as public API | Planets fork highlight/undo/IME independently (RoslynPad pattern repeated N times) |
 | `Classify(text)` on keystroke | Syntax/semantic work duplicated outside session revision |
@@ -39,7 +39,7 @@ LRC answers *what symbol*; LanguageIntelligence answers *where/how to edit*; Cod
 
 ### 1. Code Center (normative definition)
 
-**Code Center** = federation product: a **document session host** that binds one or more **projection surfaces** to a shared **model revision**, resolves **AnchorIntent → Locus** ([0063](./GUIDERS-ADR-0063-anchors-federation-reincarnation.md)), and delegates **mutations** to LanguageIntelligence + planet buffer plane.
+**Code Center** = federation product: a **document session host** that binds one or more **projection surfaces** to a shared **model revision**, resolves **AnchorIntent → Locus** ([0063](./language-intelligence/anchors/federation-reincarnation.md)), and delegates **mutations** to LanguageIntelligence + planet buffer plane.
 
 ```text
                     ┌─ TextSurface        (AvalonEdit fork — TextEngine peel)
@@ -62,7 +62,7 @@ IDocumentSession ───┼─ TreeSurface        (outline / spec browser)
 
 ### 2. Entity model
 
-Three layers — align with [0063](./GUIDERS-ADR-0063-anchors-federation-reincarnation.md); Code Center adds presentation:
+Three layers — align with [0063](./language-intelligence/anchors/federation-reincarnation.md); Code Center adds presentation:
 
 ```text
 GraphModel / IDocumentSession     SSOT (F# Modeling on planet or federation kernel)
@@ -182,7 +182,7 @@ Vectors (minimum):
 
 ## Consequences
 
-- **Positive:** One federation editor product; multi-view authoring without duplicate parsers; aligns Agents with AnchorIntent ([0063](./GUIDERS-ADR-0063-anchors-federation-reincarnation.md)).
+- **Positive:** One federation editor product; multi-view authoring without duplicate parsers; aligns Agents with AnchorIntent ([0063](./language-intelligence/anchors/federation-reincarnation.md)).
 - **Cost:** Phase 1–2 require host refactor (LanguageEditorHost → CodeCenterHost); package rename is breaking for early adopters (Studio only today).
 - **Planet boundary:** DashSpec semantic graph, GDL trees, GPL backends stay on planets; Code Center sells roads and WPF surfaces only.
 

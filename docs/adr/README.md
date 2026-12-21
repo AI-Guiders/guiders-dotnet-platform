@@ -10,7 +10,7 @@
 |-----|--------|-------|
 | [0062](./GUIDERS-ADR-0062-ide-solution-session-orchestrator.md) | Accepted · In progress | Session graph Phase 1b–2; ports open |
 | [0061](./GUIDERS-ADR-0061-language-resolver-center.md) | Accepted · In progress | LRC in CDP; F# path via FCS adapter |
-| [0063](./GUIDERS-ADR-0063-anchors-federation-reincarnation.md) | Accepted | Architecture; Execution anchors partial |
+| [0063](./language-intelligence/anchors/federation-reincarnation.md) | Accepted | Architecture; Execution anchors partial |
 | [0060](./GUIDERS-ADR-0060-platform-execution-phase-d-cockpit.md) | Accepted · Implemented | Cockpit Phase D shipped |
 | [0059](./GUIDERS-ADR-0059-gdl-hyperlane.md) | Accepted · In progress | Signage + partial quarries |
 | [0025](./GUIDERS-ADR-0025-language-intelligence-boundary.md) | Accepted · In progress | Migration Phase 0 |
