@@ -1,9 +1,9 @@
-# GUIDERS-ADR-0063: Anchors — Federation reincarnation (v1)
+# GUIDERS-ADR-0063: Anchors — Federation reincarnation (v2)
 
 | | |
 |---|---|
-| **Status** | Accepted (architecture); **v1 entity semantics superseded by §9–§10** (RelationSpec era, 2026-09-17) |
-| **Date** | 2026-09-02 |
+| **Status** | Accepted (architecture); **v1 entity semantics superseded by §9–§10** (RelationSpec era, 2026-09-17); **v2 (2026-12-21, docs-only): §11 documents the as-built planet dispatch from a code audit — §10 remains the normative TO-BE** |
+| **Date** | 2026-09-02 · updated 2026-12-21 (v2) |
 | **Tags** | #guiders #federation #anchor #language-intelligence #edit-plane #buffer #sniper #first-class |
 | **Related** | [GUIDERS-ADR-0025](./GUIDERS-ADR-0025-language-intelligence-boundary.md) · [GUIDERS-ADR-0026](./GUIDERS-ADR-0026-notations-bracket-branch.md) · [GUIDERS-ADR-0027](./GUIDERS-ADR-0027-mdlinker-doc-anchor-check.md) · [GUIDERS-ADR-0061](./GUIDERS-ADR-0061-language-resolver-center.md) · [GUIDERS-ADR-0062](./GUIDERS-ADR-0062-ide-solution-session-orchestrator.md) · [GUIDERS-ADR-0066](./GUIDERS-ADR-0066-code-center-federation-product.md) · [GUIDERS-ADR-0067](./GUIDERS-ADR-0067-language-profile-federation-model.md) · [CDP BUF-001](https://github.com/AI-Guiders/agent-notes/blob/main/knowledge/work/projects/door-to-singularity/cdp-mcp/subprojects/cdp-buffer-v1-known-gaps.md) · [Constitution](../GUIDERS-FEDERATION-CONSTITUTION.md) |
 
@@ -356,6 +356,58 @@ Gestural bypass: squiggle → `Diag`; sniper → `CodeEdit`; MdLinker → `DocTo
 - Universal XPath/string path as Federation SSOT.
 - Regex-based markdown/XML mutate.
 - Merging LRC and LanguageIntelligence into one guild.
+
+---
+
+## 11. As-built CDP anchor dispatch (v2, 2026-12-21 code audit)
+
+This section documents the anchor resolve/apply architecture **as implemented** in the CDP planet, audited from source (not from prose docs): dispatch `cdp-mcp/DocumentAnchorEdit.cs`, façade `guiders-core/src/Cdp.ScriptableIde/BracketLocate.cs`, wire boundary `guiders-platform/src/AIGuiders.Platform.Execution.LanguageIntelligence.Relations/BracketResolveBoundary.cs`. Docs-only revision — no code changed by it. It confirms the §10.4 per-surface resolver pattern at the planet boundary and lists the pre-Federation shims that remain.
+
+### 11.1 Dispatch: one resolver per family
+
+Wire `[Kind:…; axes]` → `BracketResolveBoundary.TryParseToAxes` → `CodeEditResolveAxes` → `BracketLocate.ClassifyFamily` (family classified **from axes**, not file extension) → `DocumentAnchorEdit.Apply` dispatches to a per-family resolver. Language/family mismatch is a hard `axes_mismatch` error, never a guess:
+
+| Family | Resolver | Locus behavior |
+|--------|----------|----------------|
+| `Fsharp` | `FSharpAnchorResolve` | `M:/T:` semantic; line-only corridor via `ExpandToFullLines`; `into/end` → brace interior; whole-file-locus `place=replace` refusal (2026-11-09) |
+| `Json` | `JsonAnchorResolve` | structural path axes (own family, not a C# fallback) |
+| `Csharp` | `BracketSyntaxResolve` (Roslyn) | `Member:`/`Type:` loci (type spans parse-only, no workspace); `T:` needle narrows to text range; needle-only refused on C# (M/T/L/S/K contract, 2026-09-08) |
+| Text-needle (non-C# docs: `xml/md/text/…`) | unique-line locate | `Text:` needle → unique line → full-line corridor — language-agnostic **content** addressing; plain md is already anchor-addressable this way |
+| `Xml` | `BracketXmlResolve` | `Element:/Attribute:`; `+K:Element` insert carries its own place semantics (second `place=` refused) |
+
+`L:` (line_literal) is the explicit **fallback facet** — for non-semantic files and peek chains (`lines[].anchor`, [CDP-ADR-0201](https://github.com/AI-Guiders/cdp-mcp/blob/main/docs/adr/CDP-ADR-0201-cdp-peek-read-only-eyes.md)); line-number edits on code are declared **model degradation** (2026-07-23 decision).
+
+### 11.2 Place canon (uniform)
+
+`before|after` = literal locus edges; `into|end|append` = interior (per-family body: braces for code, section body for prose); `replace` (default) = overwrite locus; `place=sniper` is paste/put-only and refused for anchors. Line/needle corridors normalize to full lines before applying.
+
+### 11.3 Incident-forged refusals (boundary guards)
+
+Refusal, not silence, is the boundary discipline — every guard cites the incident that created it:
+
+| Guard | Incident | Scope |
+|-------|----------|-------|
+| whole-file-locus `place=replace` refusal | whole-file wipe 2026-11-09 | F# |
+| large-member `replace` without `old_string=` (ADX-HX-002) | UnbindLifecycle wipe 2026-08-07 | C# `M:` loci ≥ 6 lines |
+| needle-only wire refusal | `T:`-as-needle degraded to file scope 2026-09-08 | C# |
+| `old_string=` must patch inside the locus | SoftFL 2026-08-07 | C# |
+| `replace_range` end clamps (LSP-style) | tail-garbage fix 2026-09-05 | buffer plane |
+| doc-template placeholder detection | agents copied `…` template wires | parse |
+
+### 11.4 Resolve report contract
+
+Every anchor edit returns `{ family, wire, resolve, place, range }` — the caller sees **how** the anchor resolved before trusting the outcome. `cdp_peek` `lines[].anchor` feeds the same wires (sniper chain).
+
+### 11.5 Gap vs §10 (TO-BE)
+
+| As-built (planet `CdpMcp`) | §10 TO-BE | Status |
+|----------------------------|-----------|--------|
+| Bracket `Kind:` wire as agent canon | Bracket = WireProjection; JSON `RelationSpec` primary | aligned with §10.3 (md/prose bracket canon allowed) |
+| Resolvers live planet-side (`CdpMcp`) | `Execution.LanguageIntelligence` adapters | shim — same per-surface pattern, different host |
+| Markdown: `L:`/`Text:`-needle only; **no structural axes** | `TreeNode` on `MdBlockAst` (Markdown adapter, §10.4) | **open** — structural axes (`H:` heading slug/title, `B:` block kind+index, `Marker:` section blocks) pending as a Markdown family resolver |
+| `L:` corridors as fallback | no Text tier; line hints snap to AST | `L:` stays a compatibility facet for peek chains |
+
+Prior art for the future Markdown adapter: `guiders-core/src/AgentNotes.Core/NotesStorage.HeadingSections.cs` (agent-notes MCP, shipped 2026-12-21) — heading slug/title resolution with unambiguous-match refusals, direct-content replace preserving subsections, whole-branch delete, insert-after-branch, Markdig-AST extents (fenced pseudo-headings excluded), section-content normalization through the OKF AST. Its resolver shape is a working template for `H:`/`B:` axes; its refusal rules (ambiguity, frontmatter-in-content) map 1:1 to the incident-forged guard table above.
 
 ---
 
